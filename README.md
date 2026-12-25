@@ -3,7 +3,7 @@
 Small programs that add a card to [Skylight](https://github.com/COPPSARY/skylight), the island at the top of your desktop.
 This is the list that Skylight's settings show under **Plugins**, **Browse plugins**.
 
-> Browsing and installing come with Skylight 0.8.7. In 0.8.6 you can already use these: copy a folder from
+> Browsing and installing come with the next version of Skylight. From 0.8.6 on you can already use these: copy a folder from
 > [`plugins`](plugins) to your plugins folder, without its `listing.json`, and turn it on in the settings.
 
 ## What the ✓ means
