@@ -1,0 +1,13 @@
+{
+  "name": "My plugin",
+  "description": "What it does, in one short line",
+  "author": "Your name",
+  "version": "1.0",
+  "website": "https://github.com/your-name/your-plugin",
+  "command": {
+    "windows": ["python", "main.py"],
+    "macos": ["python3", "main.py"],
+    "linux": ["python3", "main.py"]
+  },
+  "interval": 60
+}

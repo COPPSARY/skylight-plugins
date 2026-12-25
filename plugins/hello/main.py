@@ -18,7 +18,7 @@ if action:
     file.write_text(str(clicks))
 
 print(json.dumps({
-    "title": "Hello from a plugin",
+    "title": "Hello",
     "text": f"Clicked {clicks} times",
     "lines": [f"Last run at {datetime.now():%H:%M:%S}"],
     "color": "#ffb02e",
