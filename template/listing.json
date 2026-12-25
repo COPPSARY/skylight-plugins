@@ -1,0 +1,9 @@
+{
+  "kind": "folder",
+  "updates": "skylight",
+  "github": "your-name",
+  "systems": ["windows", "macos", "linux"],
+  "needs": ["Python"],
+  "skylight": "0.8.6",
+  "license": "MIT"
+}

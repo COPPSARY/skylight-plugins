@@ -1,0 +1,44 @@
+# Checks what somebody sends. It only reads the files of a plugin, and never runs them.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The rules as they are now, so a pull request cannot loosen them for itself.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: now
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: sent
+          persist-credentials: false
+      - name: The rules
+        env:
+          BY: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -o pipefail
+          python3 -I now/check.py sent --before now --by "$BY" 2>&1 | tee said.txt || bad=1
+          { echo '```'; cat said.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${bad:-0}"
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover tests

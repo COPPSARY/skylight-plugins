@@ -1,0 +1,37 @@
+# Writes the list that Skylight reads, to the branch `list`.
+name: List
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: list
+
+jobs:
+  write:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write it
+        run: |
+          python3 -I check.py --list "$GITHUB_SHA" > "$RUNNER_TEMP/plugins.json"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git fetch --depth 1 origin list; then
+            git checkout -q -B list FETCH_HEAD
+          else
+            git checkout -q --orphan list
+          fi
+          git rm -rfq --cached . && git clean -fdxq
+          cp "$RUNNER_TEMP/plugins.json" plugins.json
+          git add plugins.json
+          git diff --cached --quiet && exit 0
+          git commit -qm "List for ${GITHUB_SHA::7}"
+          git push origin list

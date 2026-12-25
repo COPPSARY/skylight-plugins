@@ -1,0 +1,18 @@
+{
+  "kind": "app",
+  "name": "Skylight Control",
+  "description": "Fan modes, temperatures and battery of your laptop",
+  "author": "Skylight",
+  "website": "https://coppsary.github.io/skylight-control.website/",
+  "command": [
+    "../../../../Local/SkylightControl/skylight-control.exe",
+    "card"
+  ],
+  "updates": "own",
+  "github": "nithkidd",
+  "systems": [
+    "windows"
+  ],
+  "skylight": "0.8.6",
+  "license": "GPL-3.0"
+}
