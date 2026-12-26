@@ -23,7 +23,7 @@ FILES, BYTES = 20, 512 * 1024
 COMMAND = 60
 LENGTHS = {"name": 40, "description": 120, "author": 40, "version": 16, "website": 200}
 LINE = 400
-KINDS = {".py", ".js", ".mjs", ".cjs", ".sh", ".json", ".txt", ".md", ".css", ".html", ".svg", ".csv", ".toml"}
+KINDS = {".py", ".js", ".mjs", ".cjs", ".sh", ".ps1", ".json", ".txt", ".md", ".css", ".html", ".svg", ".csv", ".toml"}
 # Programs that may start a plugin, and the files they start.
 STARTERS = {"python": {".py"}, "python3": {".py"}, "node": {".js", ".mjs", ".cjs"}, "sh": {".sh"}}
 # An app must not be one of these: they run whatever they are told.
@@ -35,6 +35,11 @@ SHELLS = {
 BOTH = {"kind", "updates", "github", "systems", "skylight", "license", "needs"}
 APP = {"name", "description", "author", "website", "command"}
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)
+# What the user can set, and what each kind may say besides its id, type and label.
+SETTINGS = {
+    "switch": {"note", "default"}, "choice": {"options", "default"}, "number": {"min", "max", "unit", "default"},
+    "text": {"note", "hint", "default"}, "secret": {"note", "hint"}, "button": {"note"},
+}
 ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 NUMBERS = re.compile(r"\d{1,5}(\.\d{1,5}){0,3}")
@@ -165,6 +170,46 @@ def commands(v, systems):
     return {system: given[system] for system in SYSTEMS if system in given}
 
 
+def settings(v):
+    """What the user can set, as Skylight shows it. It leaves out what is wrong without a word, so that is told here."""
+    need(isinstance(v, list) and 0 < len(v) <= 24, "settings has to be a list of 1 to 24")
+    seen = set()
+    for one in v:
+        need(isinstance(one, dict), "Each of the settings has to be an object")
+        id_, kind = one.get("id"), one.get("type")
+        need(isinstance(id_, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", id_), "The id of a setting may have only letters, digits, - and _")
+        need(isinstance(kind, str) and kind in SETTINGS, f"The setting {id_} needs a type: {', '.join(SETTINGS)}")
+        unknown = set(one) - {"id", "type", "label"} - SETTINGS[kind]
+        need(not unknown, f"The setting {id_} has something that a {kind} does not have: {', '.join(sorted(unknown))}")
+        for what, most in {"label": 40, "note": 90, "hint": 40}.items():
+            if what in one or what == "label":
+                words(one.get(what), f"The {what} of the setting {id_}", most)
+        for name in (("id", id_), ("label", one["label"])):
+            need(name not in seen, f"Two settings have the same {name[0]}: {name[1]}")
+            seen.add(name)
+        first = one.get("default")
+        if kind == "choice":
+            options = one.get("options")
+            need(isinstance(options, list) and len(options) <= 15, f"The setting {id_} needs options, 15 at most")
+            ids = []
+            for o in options:
+                o = {"id": o, "label": o} if isinstance(o, str) else o
+                need(isinstance(o, dict) and set(o) == {"id", "label"} and isinstance(o["id"], str), f"An option of the setting {id_} has to be a word, or an id with a label")
+                words(o["label"], f"An option of the setting {id_}", 36)
+                ids.append(o["id"])
+            need(len(set(ids)) == len(ids), f"The setting {id_} has an option twice")
+            need(first is None or first in ids, f"The default of the setting {id_} is none of its options")
+        elif kind == "number":
+            low, high = one.get("min", 0), one.get("max", 100)
+            need(all(type(n) is int and 0 <= n <= 100000 for n in (low, high)) and low < high, f"The setting {id_} needs whole numbers, with min below max")
+            need(first is None or type(first) is int and low <= first <= high, f"The default of the setting {id_} has to be from {low} to {high}")
+            need(isinstance(one.get("unit", ""), str) and len(one.get("unit", "")) <= 8, f"The unit of the setting {id_} is longer than 8 characters")
+        elif kind == "switch":
+            need(first is None or isinstance(first, bool), f"The default of the setting {id_} has to be true or false")
+        elif kind == "text":
+            need(first is None or isinstance(first, str) and len(first) <= 400, f"The default of the setting {id_} has to be a text")
+
+
 def listing(v, app):
     unknown = set(v) - BOTH - (APP if app else set())
     need(not unknown, f"listing.json has something unknown: {', '.join(sorted(unknown))}")
@@ -205,6 +250,8 @@ def plugin(folder):
         need(NUMBERS.fullmatch(said.get("version", "")), "version has to be numbers, such as 1.0")
         every = own.get("interval", 60)
         need(isinstance(every, int) and not isinstance(every, bool) and 5 <= every <= 86400, "interval has to be from 5 to 86400")
+        if "settings" in own:
+            settings(own["settings"])
         for one in command.values():
             kinds = STARTERS.get(one[0])
             need(kinds, f"command has to start with one of {', '.join(STARTERS)}")
