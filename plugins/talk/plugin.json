@@ -1,0 +1,188 @@
+{
+  "name": "Talk",
+  "description": "Hold a key and talk to Claude, Codex or Gemini",
+  "author": "PromSereyreaksa",
+  "version": "0.2",
+  "website": "https://github.com/COPPSARY/skylight-plugins",
+  "command": {
+    "windows": [
+      "python",
+      "main.py"
+    ]
+  },
+  "interval": 15,
+  "settings": [
+    {
+      "id": "brain",
+      "type": "choice",
+      "label": "Who answers",
+      "options": [
+        {
+          "id": "claude",
+          "label": "Claude"
+        },
+        {
+          "id": "codex",
+          "label": "Codex"
+        },
+        {
+          "id": "gemini",
+          "label": "Gemini"
+        }
+      ],
+      "default": "claude"
+    },
+    {
+      "id": "claude_model",
+      "type": "choice",
+      "label": "Claude",
+      "options": [
+        {
+          "id": "sonnet",
+          "label": "Sonnet, faster"
+        },
+        {
+          "id": "",
+          "label": "The one in Claude Code"
+        }
+      ],
+      "default": "sonnet"
+    },
+    {
+      "id": "ears",
+      "type": "choice",
+      "label": "Voice to words",
+      "options": [
+        {
+          "id": "auto",
+          "label": "Gemini with a key, or else Windows"
+        },
+        {
+          "id": "gemini",
+          "label": "Gemini, sent to Google"
+        },
+        {
+          "id": "windows",
+          "label": "Windows, on this PC"
+        }
+      ],
+      "default": "auto"
+    },
+    {
+      "id": "gemini_key",
+      "type": "secret",
+      "label": "Gemini key",
+      "hint": "Click, then Ctrl+V and Enter",
+      "note": "From aistudio.google.com"
+    },
+    {
+      "id": "mic",
+      "type": "choice",
+      "label": "Microphone",
+      "options": [
+        {
+          "id": "default",
+          "label": "The one Windows uses"
+        }
+      ],
+      "default": "default"
+    },
+    {
+      "id": "test",
+      "type": "button",
+      "label": "Test the microphone",
+      "note": "Shows on the island how loud it hears you, for 5 seconds"
+    },
+    {
+      "id": "key",
+      "type": "choice",
+      "label": "Key to hold",
+      "options": [
+        {
+          "id": "163",
+          "label": "Right Ctrl"
+        },
+        {
+          "id": "165",
+          "label": "Right Alt"
+        },
+        {
+          "id": "161",
+          "label": "Right Shift"
+        },
+        {
+          "id": "20",
+          "label": "Caps Lock"
+        },
+        {
+          "id": "93",
+          "label": "Menu"
+        },
+        {
+          "id": "145",
+          "label": "Scroll Lock"
+        },
+        {
+          "id": "19",
+          "label": "Pause"
+        },
+        {
+          "id": "45",
+          "label": "Insert"
+        },
+        {
+          "id": "134",
+          "label": "Copilot key"
+        },
+        {
+          "id": "119",
+          "label": "F8"
+        },
+        {
+          "id": "120",
+          "label": "F9"
+        },
+        {
+          "id": "121",
+          "label": "F10"
+        }
+      ],
+      "default": "163"
+    },
+    {
+      "id": "hold",
+      "type": "number",
+      "label": "Hold it for",
+      "min": 1,
+      "max": 5,
+      "unit": " s",
+      "default": 2
+    },
+    {
+      "id": "keep",
+      "type": "switch",
+      "label": "Keep listening after an answer",
+      "note": "Ends when you say nothing for a while, or tap the key",
+      "default": true
+    },
+    {
+      "id": "speak",
+      "type": "switch",
+      "label": "Read answers aloud",
+      "default": false
+    },
+    {
+      "id": "connectors",
+      "type": "switch",
+      "label": "Let Claude use my connectors",
+      "note": "Such as Trello and Figma. The first answer takes some seconds more",
+      "default": false
+    },
+    {
+      "id": "start",
+      "type": "switch",
+      "label": "Turn on when I sign in",
+      "default": false
+    }
+  ]
+}

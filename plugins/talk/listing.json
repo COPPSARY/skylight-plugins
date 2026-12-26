@@ -1,0 +1,9 @@
+{
+  "kind": "folder",
+  "updates": "skylight",
+  "github": "PromSereyreaksa",
+  "systems": ["windows"],
+  "needs": ["Python", "Claude Code or Codex"],
+  "skylight": "0.8.10",
+  "license": "MIT"
+}
