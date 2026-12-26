@@ -130,6 +130,12 @@ class Plugins(Case):
         (self.new / "plugin.json").write_text('{"name": "a", "name": "b"}')
         self.refused("same name twice")
 
+    def test_powershell_can_help_but_not_start(self):
+        (self.new / "help.ps1").write_text("Get-Date\n")
+        self.assertEqual(check.everything(self.root)[1], {})
+        self.change("plugin.json", command=["powershell", "help.ps1"])
+        self.assertIn("mine", check.everything(self.root)[1])
+
     def test_settings(self):
         good = [
             {"id": "a", "type": "switch", "label": "A", "default": True, "note": "More"},

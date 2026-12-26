@@ -23,7 +23,7 @@ FILES, BYTES = 20, 512 * 1024
 COMMAND = 60
 LENGTHS = {"name": 40, "description": 120, "author": 40, "version": 16, "website": 200}
 LINE = 400
-KINDS = {".py", ".js", ".mjs", ".cjs", ".sh", ".json", ".txt", ".md", ".css", ".html", ".svg", ".csv", ".toml"}
+KINDS = {".py", ".js", ".mjs", ".cjs", ".sh", ".ps1", ".json", ".txt", ".md", ".css", ".html", ".svg", ".csv", ".toml"}
 # Programs that may start a plugin, and the files they start.
 STARTERS = {"python": {".py"}, "python3": {".py"}, "node": {".js", ".mjs", ".cjs"}, "sh": {".sh"}}
 # An app must not be one of these: they run whatever they are told.
