@@ -36,6 +36,7 @@ one your app writes to its `plugin.json`, as people only see a ✓ then. See
 - `name`, `description`, `author`, `version` and `website` are there.
 - `logo.png` is a square PNG, from 64 to 1024 pixels.
 - Everything else is source that a person can read: no programs, archives or minified code. At most 20 files and 512 KB.
+- If there are `settings`, Skylight can show all of them. It leaves out what is wrong without a word.
 - The command is `python`, `python3`, `node` or `sh` with a file of the plugin, and at most 60 characters long.
 
 A maintainer looks at these:

@@ -31,7 +31,7 @@ class Case(unittest.TestCase):
                 v.pop(name, None)
             else:
                 v[name] = value
-        file.write_text(json.dumps(v), "utf-8")
+        file.write_text(json.dumps(v, indent=1), "utf-8")
 
     def refused(self, why):
         good, bad = check.everything(self.root)
@@ -129,6 +129,38 @@ class Plugins(Case):
                 (self.new / "listing.json").write_bytes(before)
         (self.new / "plugin.json").write_text('{"name": "a", "name": "b"}')
         self.refused("same name twice")
+
+    def test_powershell_can_help_but_not_start(self):
+        (self.new / "help.ps1").write_text("Get-Date\n")
+        self.assertEqual(check.everything(self.root)[1], {})
+        self.change("plugin.json", command=["powershell", "help.ps1"])
+        self.assertIn("mine", check.everything(self.root)[1])
+
+    def test_settings(self):
+        good = [
+            {"id": "a", "type": "switch", "label": "A", "default": True, "note": "More"},
+            {"id": "b", "type": "choice", "label": "B", "options": ["x", {"id": "y", "label": "Why"}], "default": "y"},
+            {"id": "c", "type": "number", "label": "C", "min": 1, "max": 5, "unit": " s", "default": 2},
+            {"id": "d", "type": "text", "label": "D", "hint": "Name"}, {"id": "e", "type": "secret", "label": "E"}, {"id": "f", "type": "button", "label": "F"},
+        ]
+        self.change("plugin.json", settings=good)
+        self.assertEqual(check.everything(self.root)[1], {})
+        for bad, why in {
+            "settings": "has to be a list", (): "has to be a list", (1,): "has to be an object",
+        }.items():
+            self.change("plugin.json", settings=list(bad) if isinstance(bad, tuple) else bad)
+            self.refused(why)
+        for change, why in (
+            ({"id": "a b"}, "only letters"), ({"type": "other"}, "needs a type"), ({"type": ["switch"]}, "needs a type"), ({"label": ""}, "label of the setting"),
+            ({"default": "known", "type": "secret"}, "does not have: default"), ({"type": "choice"}, "needs options"),
+            ({"type": "choice", "options": ["a", "a"]}, "twice"), ({"type": "choice", "options": ["a"], "default": "b"}, "none of its options"),
+            ({"type": "number", "min": 5, "max": 5}, "min below max"), ({"type": "number", "default": 101}, "from 0 to 100"), ({"default": 1}, "true or false"),
+        ):
+            with self.subTest(change):
+                self.change("plugin.json", settings=[{"id": "a", "type": "switch", "label": "A", **change}])
+                self.refused(why)
+        self.change("plugin.json", settings=[good[0], {**good[3], "label": "A"}])
+        self.refused("same label")
 
     def test_apps(self):
         for command in (["app.exe"], ["C:/Windows/System32/cmd.exe", "/c", "x"], ["../../PowerShell.exe"], ["/usr/bin/env", "x"]):
