@@ -1,0 +1,315 @@
+# The two windows, the mouse, the volume and the loop that draws. C#, like gpu.ps1.
+# One window shows everything and lets every click through. The other cannot be seen, and is only where something can be clicked.
+@'
+namespace Lyr {
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.Drawing.Drawing2D; using System.Drawing.Imaging;
+using System.Globalization; using System.IO; using System.Linq; using System.Runtime.InteropServices; using System.Text; using System.Threading; using System.Web.Script.Serialization;
+
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceList { }
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDeviceList { void x3(); [PreserveSig] int GetDefault(int flow, int role, out ISound d); }
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ISound { [PreserveSig] int Activate(ref Guid id, int how, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ILoud {
+    void x3(); void x4(); void x5(); void x6(); [PreserveSig] int Set(float v, ref Guid who); void x8(); [PreserveSig] int Get(out float v);
+    void x10(); void x11(); void x12(); void x13(); [PreserveSig] int Mute([MarshalAs(UnmanagedType.Bool)] bool on, ref Guid who); [PreserveSig] int Muted([MarshalAs(UnmanagedType.Bool)] out bool on);
+}
+static class Loud {
+    // Asked for anew each time, as headphones come and go.
+    static void With(Action<ILoud> use) {
+        object list = null, it = null; ISound d = null;
+        try { list = new DeviceList(); if (((IDeviceList)list).GetDefault(0, 1, out d) < 0) return; var id = typeof(ILoud).GUID; if (d.Activate(ref id, 23, IntPtr.Zero, out it) >= 0) use((ILoud)it); }
+        catch (COMException) { } finally { foreach (var o in new[] { it, d, list }) if (o != null) Marshal.ReleaseComObject(o); }
+    }
+    static Guid me = Guid.Empty;
+    public static void Read(Scene s) { With(l => { float v; bool m; if (l.Get(out v) >= 0) s.volume = v; if (l.Muted(out m) >= 0) s.muted = m; }); }
+    public static void Set(double v) { With(l => { l.Set((float)v, ref me); if (v > 0) l.Mute(false, ref me); }); }
+    public static void Mute(bool on) { With(l => l.Mute(on, ref me)); }
+}
+
+public static class App {
+    delegate IntPtr Proc(IntPtr h, uint m, IntPtr w, IntPtr l); delegate bool Each(IntPtr h, IntPtr l); delegate bool EachScreen(IntPtr m, IntPtr dc, ref Rect r, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int l, t, r, b; }
+    [StructLayout(LayoutKind.Sequential)] struct Pt { public int x, y; }
+    [StructLayout(LayoutKind.Sequential)] struct Msg { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public Pt p; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Class { public uint style; public Proc proc; public int a, b; public IntPtr inst, icon, cursor, back; public string menu, name; }
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern ushort RegisterClassW(ref Class c);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(uint ex, string c, string t, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr p);
+    [DllImport("user32")] static extern bool DestroyWindow(IntPtr h);
+    [DllImport("user32")] static extern IntPtr DefWindowProcW(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32")] static extern bool PeekMessageW(out Msg m, IntPtr h, uint a, uint b, uint how);
+    [DllImport("user32")] static extern bool TranslateMessage(ref Msg m);
+    [DllImport("user32")] static extern IntPtr DispatchMessageW(ref Msg m);
+    [DllImport("user32")] static extern uint MsgWaitForMultipleObjectsEx(uint n, IntPtr h, uint ms, uint wake, uint flags);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int he, uint flags);
+    [DllImport("user32")] static extern bool ShowWindow(IntPtr h, int how);
+    [DllImport("user32")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte a, int how);
+    [DllImport("user32")] static extern bool GetLayeredWindowAttributes(IntPtr h, out int key, out byte a, out int how);
+    [DllImport("user32")] static extern int SetWindowRgn(IntPtr h, IntPtr r, bool draw);
+    [DllImport("gdi32")] static extern IntPtr CreatePolygonRgn(Pt[] p, int n, int mode);
+    [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int a, int b, int c, int d);
+    [DllImport("gdi32")] static extern int CombineRgn(IntPtr to, IntPtr a, IntPtr b, int how);
+    [DllImport("gdi32")] static extern bool DeleteObject(IntPtr o);
+    [DllImport("user32")] static extern bool GetCursorPos(out Pt p);
+    [DllImport("user32")] static extern IntPtr WindowFromPoint(Pt p);
+    [DllImport("user32")] static extern IntPtr SetCapture(IntPtr h);
+    [DllImport("user32")] static extern bool ReleaseCapture();
+    [DllImport("user32")] static extern IntPtr LoadCursorW(IntPtr i, IntPtr n);
+    [DllImport("user32")] static extern IntPtr SetCursor(IntPtr c);
+    [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32")] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint key);
+    [DllImport("user32")] static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32")] static extern bool EnumWindows(Each e, IntPtr l);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32")] static extern int GetWindowLongW(IntPtr h, int i);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Rect r, int size);
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out int v, int size);
+    [DllImport("user32")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, EachScreen e, IntPtr l);
+    [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("user32")] static extern IntPtr OpenInputDesktop(uint f, bool inherit, uint access);
+    [DllImport("user32")] static extern bool CloseDesktop(IntPtr d);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(uint what, uint n, StringBuilder s, uint f);
+    [DllImport("user32")] static extern bool SystemParametersInfoW(uint what, uint n, out int v, uint f);
+    [DllImport("kernel32")] static extern uint SetThreadExecutionState(uint s);
+    static readonly IntPtr Top = (IntPtr)(-1), NotTop = (IntPtr)(-2), Bottom = (IntPtr)1;
+
+    static IntPtr show, touch; static Proc proc; static Gpu gpu; static Scene scene; static Rect screen; static string home; static bool free; static readonly Stopwatch watch = Stopwatch.StartNew();
+    static double Now { get { return watch.Elapsed.TotalMilliseconds; } }
+    static bool dirty = true, lost, seen = true, had, closing; static double tended = -9999, slow = -9999, stirred, stale, closed; static Pt mouse;
+    static string settingsRead = "", wallRead = "", screenWanted = "main", regionWas = "", styleSeen, placeSeen; static double regionAt;
+    static string down; static string piece; static Pt from; static PointF start; static bool dragged; static Dictionary<string, object> kept = new Dictionary<string, object>();
+
+    // --- What the part that asks Windows for the song says, on a thread of its own.
+    class News { public string title, by, app; public byte[] art; public double length, at, stamp; public bool playing, none; }
+    static readonly object gate = new object(); static News news; static readonly Queue<string> orders = new Queue<string>(); static readonly AutoResetEvent bell = new AutoResetEvent(false);
+    public static volatile bool Over; static double zero; static Song now; static double asked; static bool playing;
+    public static void Put(string title, string by, string app, byte[] art, double length, double at, bool playing) {
+        lock (gate) { if (art == null && news != null && news.title == title && news.by == by) art = news.art; news = new News { title = title, by = by, app = app, art = art, length = length, at = at * 1000, stamp = Now, playing = playing }; }
+    }
+    public static void None() { lock (gate) news = new News { none = true }; }
+    // Waits for something to do with the song.
+    public static string Order() { lock (gate) if (orders.Count > 0) return orders.Dequeue(); bell.WaitOne(seen ? 500 : 2000); lock (gate) return orders.Count > 0 ? orders.Dequeue() : ""; }
+    static void Ask(string what) { lock (gate) orders.Enqueue(what); bell.Set(); }
+
+    static readonly string[] Browsers = { "brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc", "zen", "308046B0AF4A39CB" };
+    static bool Browser(string app) { return Browsers.Any(b => app.IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0); }
+
+    static void Listen() {
+        News n; lock (gate) { n = news; news = null; }
+        if (n != null && n.none) { if (now != null) { now = null; scene.song = null; playing = scene.playing = false; Tell(); } dirty = true; }
+        else if (n != null) {
+            if (now == null || now.title != n.title || now.by != n.by) {
+                now = Recent.All.FirstOrDefault(s => s.title == n.title && s.by == n.by) ?? new Song { title = n.title, by = n.by }; now.app = n.app; now.state = ""; now.words = new Word[0]; now.lines = new Line[0]; now.heard = Now; asked = 0; zero = double.NaN;
+                scene.song = now; if (Recent.All.Contains(now) || !Browser(n.app)) { Recent.First(now); Recent.Save(); } Tell();
+            }
+            if (n.art != null && n.art.Length > 0) {
+                var key = Recent.Hash(n.art);
+                if (key != now.coverKey) try { using (var from = new MemoryStream(n.art)) using (var b = new Bitmap(from)) now.cover = Small(b, 600); now.coverKey = key; now.ink = Inks.Of(now.cover); if (Recent.All.Contains(now)) Recent.Save(); } catch (ArgumentException) { }
+            }
+            double at = n.at - n.stamp, off = at - zero; if (!n.playing) { zero = at; scene.clock = n.at; } else if (double.IsNaN(zero) || Math.Abs(off) > 350 || !playing) zero = at; else zero += off * .15;
+            if (n.length > 0 && Math.Abs(n.length - now.length) > .5) { bool new_ = Math.Abs(n.length - now.length) > 2; now.length = n.length; if (new_) asked = 0; }
+            playing = scene.playing = n.playing; dirty = true;
+        }
+        if (now != null && asked == 0 && Now - now.heard > (now.length > 0 ? 300 : 4000)) { asked = Now; Lyrics.Find(now); }
+        if (now != null && now.state == "failed" && Now - asked > 30000) { asked = Now; Lyrics.Find(now); }
+        if (now != null && now.state != told) {
+            if (now.state == "none") { now.Give(new List<Line> { new Line { at = -60000, text = now.title } }); }
+            if (now.state == "found" && !Recent.All.Contains(now)) { Recent.First(now); Recent.Save(); } Tell();
+        }
+        if (playing && !double.IsNaN(zero)) { scene.clock = zero + Now; if (now != null && now.length > 0) scene.clock = Math.Min(scene.clock, now.length * 1000); }
+    }
+    static string told;
+    // For the card in Skylight.
+    static void Tell() {
+        told = now == null ? null : now.state; dirty = true;
+        Write("now.json", new Dictionary<string, object> { { "title", now == null ? "" : now.title }, { "by", now == null ? "" : now.by }, { "lyrics", told ?? "" } });
+    }
+    static Bitmap Small(Bitmap b, int most) {
+        double k = Math.Min(1, most / (double)Math.Max(b.Width, b.Height)); var to = new Bitmap(Math.Max(1, (int)(b.Width * k)), Math.Max(1, (int)(b.Height * k)), PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(to)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(b, 0, 0, to.Width, to.Height); } return to;
+    }
+
+    // --- Files.
+    static void Write(string name, object what) {
+        try { string into = Path.Combine(home, name), fresh = into + ".new"; File.WriteAllText(fresh, new JavaScriptSerializer().Serialize(what), new UTF8Encoding(false)); if (File.Exists(into)) File.Replace(fresh, into, null); else File.Move(fresh, into); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+    static Dictionary<string, object> Read(string name) { try { return new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(home, name), Encoding.UTF8)) as Dictionary<string, object>; } catch (Exception) { return null; } }
+    static T Of<T>(Dictionary<string, object> v, string name, T other) { object o; if (v == null || !v.TryGetValue(name, out o) || o == null) return other; try { return (T)Convert.ChangeType(o, typeof(T), CultureInfo.InvariantCulture); } catch (Exception) { return other; } }
+    static void Keep() {
+        kept["style"] = scene.look.style; kept["styleSeen"] = styleSeen; kept["placeSeen"] = placeSeen; kept["moved"] = scene.moved.ToDictionary(m => m.Key, m => (object)new[] { m.Value.X, m.Value.Y }); Write("state.json", kept);
+    }
+    static void Settings() {
+        var file = Path.Combine(home, "settings.json"); var stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file).Ticks.ToString() : ""; if (stamp == settingsRead) return; settingsRead = stamp; var s = Read("settings.json"); var look = scene.look;
+        look.clock = Of(s, "clock", true); look.list = Of(s, "list", true); look.bar = Of(s, "bar", true); look.glow = Of(s, "glow", true); look.dark = Of(s, "dark", 45) / 100.0;
+        // The Aa button and dragging change these too, so a setting only counts when it is new.
+        string style = Of(s, "style", "ball"), place = Of(s, "place", "middle"), on = Of(s, "screen", "main");
+        if (style != styleSeen) { styleSeen = style; look.style = Math.Max(0, Array.IndexOf(new[] { "ball", "white", "green" }, style)); scene.Restyle(); }
+        look.place = place; if (place != placeSeen) { if (placeSeen != null) scene.moved.Clear(); placeSeen = place; }
+        if (on != screenWanted) { screenWanted = on; lost = true; } Keep(); dirty = true;
+    }
+
+    // --- The windows.
+    static Rect Screen() {
+        var all = new List<Rect>(); EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr m, IntPtr dc, ref Rect r, IntPtr l) => { all.Add(r); return true; }, IntPtr.Zero);
+        all = all.OrderBy(r => r.l == 0 && r.t == 0 ? 0 : 1).ThenBy(r => r.l).ToList(); int n = screenWanted == "second" ? 1 : screenWanted == "third" ? 2 : 0; return all.Count == 0 ? new Rect { r = 1920, b = 1080 } : all[n < all.Count ? n : 0];
+    }
+    static void Build() {
+        var old = scene; if (gpu != null) gpu.Dispose(); if (show != IntPtr.Zero) DestroyWindow(show); if (touch != IntPtr.Zero) DestroyWindow(touch);
+        lost = false; full_ = false; wallRead = regionWas = ""; screen = Screen(); int w = screen.r - screen.l, h = screen.b - screen.t;
+        // Layered, see-through for the mouse, never in the taskbar, never taking the keyboard.
+        show = CreateWindowExW(0x80000 | 0x20 | 0x80 | 0x08000000 | 0x00200000, "SkylightLyrics", "Desktop lyrics", 0x80000000, screen.l, screen.t, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        touch = CreateWindowExW(0x80000 | 0x80 | 0x08000000, "SkylightLyrics", "Desktop lyrics input", 0x80000000, screen.l, screen.t, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (show == IntPtr.Zero || touch == IntPtr.Zero) throw new Exception("Windows made no window"); SetLayeredWindowAttributes(touch, 0, 1, 2);
+        gpu = new Gpu(show, w, h); scene = new Scene(gpu); if (old != null) { scene.look = old.look; scene.moved = old.moved; scene.song = old.song; scene.playing = old.playing; scene.clock = old.clock; scene.volume = old.volume; scene.muted = old.muted; }
+        Region(true); Low(); ShowWindow(show, 4); ShowWindow(touch, 4); dirty = true; slow = -9999;
+    }
+    static void Order_(IntPtr after) { SetWindowPos(show, after, 0, 0, 0, 0, 0x13); SetWindowPos(touch, after, 0, 0, 0, 0, 0x13); if (after == Top) SetWindowPos(touch, Top, 0, 0, 0, 0, 0x13); }
+    static bool raised;
+    // Right above the desktop. The one that is clicked has to be the upper one.
+    static void Low() { raised = false; SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(touch, Bottom, 0, 0, 0, 0, 0x13); SetWindowPos(show, Bottom, 0, 0, 0, 0, 0x13); }
+
+    // Only where something can be clicked. Everywhere else the desktop itself is.
+    static void Region(bool at_once) {
+        if (full_) { if (regionWas != "all") { regionWas = "all"; SetWindowRgn(touch, IntPtr.Zero, false); } return; }
+        if (!at_once && Now - regionAt < 120) return; var was = new StringBuilder(); foreach (var h in scene.hits) if (h.id != "back") foreach (var p in h.at) was.Append((int)p.X / 4).Append(' ').Append((int)p.Y / 4).Append(' ');
+        if (was.ToString() == regionWas) return; regionWas = was.ToString(); regionAt = Now; var all = CreateRectRgn(0, 0, 0, 0);
+        foreach (var h in scene.hits) if (h.id != "back") { var one = CreatePolygonRgn(h.at.Select(p => new Pt { x = (int)p.X, y = (int)p.Y }).ToArray(), 4, 2); CombineRgn(all, all, one, 2); DeleteObject(one); }
+        SetWindowRgn(touch, all, false);
+    }
+
+    static bool full_;
+    public static void Open(bool on) {
+        if (on == scene.full || on && scene.song == null) return; scene.Open(on); stirred = Now; dirty = true; down = null;
+        if (on) { full_ = true; closing = false; seen = true; Order_(Top); Region(true); had = false; SetForegroundWindow(touch); RegisterHotKey(touch, 1, 0x4000, 0x1B); SetThreadExecutionState(0x80000002); }
+        else { closing = true; closed = Now; UnregisterHotKey(touch, 1); SetThreadExecutionState(0x80000000); }
+    }
+
+    static IntPtr Heard(IntPtr h, uint m, IntPtr w, IntPtr l) {
+        try {
+            if (h == touch) switch (m) {
+                case 0x201: case 0x203: Down((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
+                case 0x200: if (full_) { Pt p; GetCursorPos(out p); if (p.x != mouse.x || p.y != mouse.y) Stir(); } dirty = true; Move((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
+                case 0x202: Up((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
+                case 0x215: down = piece = null; dirty = true; break;
+                case 0x20: SetCursor(scene.full && scene.quiet ? IntPtr.Zero : LoadCursorW(IntPtr.Zero, (IntPtr)(scene.hover != "" && scene.hover != "back" && scene.hover != "clock" && scene.hover != "queue" && scene.hover != "bar" ? 32649 : 32512))); return (IntPtr)1;
+                case 0x21: return (IntPtr)(scene.full ? 1 : 3);
+                case 0x312: Open(false); return IntPtr.Zero;
+                case 0x100: Stir(); switch ((int)w) { case 0x1B: Open(false); break; case 0x20: Ask("play"); break; case 0x25: Ask("prev"); break; case 0x27: Ask("next"); break; } return IntPtr.Zero;
+                case 0x06: if (((long)w & 0xffff) != 0) had = true; else if (had && scene.full) Open(false); break;
+            }
+            if (m == 0x7E || m == 0x1A && (long)w == 0x14) { if (m == 0x7E) lost = true; else wallRead = ""; slow = -9999; }
+        } catch (Exception e) { Log(e); }
+        return DefWindowProcW(h, m, w, l);
+    }
+    static void Stir() { stirred = Now; if (scene.quiet) { scene.quiet = false; dirty = true; } }
+    static void Down(int x, int y) {
+        var hit = scene.Under(x, y); if (hit == null) return; SetCapture(touch); down = hit.id; from = new Pt { x = x, y = y }; dragged = false; piece = scene.full ? null : hit.piece; if (piece != null) start = scene.Place(piece); dirty = true;
+        if (down == "volume") { piece = null; scene.knob = true; Slide(x); } if (down == "rail") piece = null;
+    }
+    static void Slide(int x) { double v = scene.Along("volume", x); scene.volume = v; scene.muted = v <= 0; Loud.Set(v); dirty = true; }
+    static void Move(int x, int y) {
+        if (down == null) return; if (down == "volume") { Slide(x); return; } if (piece == null) return; double dx = (x - from.x) / gpu.S, dy = (y - from.y) / gpu.S;
+        if (!dragged && Math.Sqrt(dx * dx + dy * dy) < 6) return; dragged = true; scene.Drag(piece, start.X + dx, start.Y + dy); dirty = true;
+    }
+    static void Up(int x, int y) {
+        string was = down; bool moved = dragged; down = piece = null; dragged = false; scene.knob = false; ReleaseCapture(); dirty = true;
+        if (moved) { Keep(); return; } if (was == null) return; var hit = scene.Under(x, y);
+        if (was == "rail") { if (now != null && now.length > 0) { double to = scene.Along("rail", x) * now.length; Ask("seek " + to.ToString(CultureInfo.InvariantCulture)); zero = to * 1000 - Now; scene.clock = to * 1000; } return; }
+        if (hit != null && hit.id == was) Click(was);
+    }
+    public static void Click(string id) {
+        dirty = true; string[] p = id.Split(':');
+        switch (p[0]) {
+            case "say": case "open": Open(true); break;
+            case "back": Open(false); break;
+            case "style": scene.look.style = (scene.look.style + 1) % 3; scene.browse = false; scene.Restyle(); Keep(); break;
+            case "browse": case "card": if (!scene.full) scene.browse = !scene.browse; break;
+            case "prev": case "next": case "play": Ask(id); break;
+            case "mute": scene.muted = !scene.muted; Loud.Mute(scene.muted); break;
+            case "row": case "song": Again(Recent.All[Math.Min(int.Parse(p[1]), Recent.All.Count - 1)]); break;
+        }
+    }
+    // Windows cannot play a song by its name. Spotify can look for it, and for all else the browser does.
+    static void Again(Song s) {
+        if (s == now) { Ask("play"); return; } var words = Uri.EscapeDataString(s.title + " " + s.by);
+        try { Process.Start(s.app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0 ? "spotify:search:" + words : "https://music.youtube.com/search?q=" + words); } catch (Exception e) { Log(e); }
+    }
+
+    // --- Now and then.
+    static string Name(IntPtr h) { var s = new StringBuilder(64); GetClassNameW(h, s, 64); return s.ToString(); }
+    static bool Desktop(IntPtr h) { var n = Name(h); return n == "Progman" || n == "WorkerW" || n == "SHELLDLL_DefView" || n == "SysListView32"; }
+    // Whether anything of it can be seen, by looking at points all over the screen. Also whether the desktop came to the front, over it.
+    static bool Seen(out bool under) {
+        const int X = 48, Y = 27; var hidden = new bool[X * Y]; int left = X * Y; bool below = false; under = false;
+        var d = OpenInputDesktop(0, false, 1); if (d == IntPtr.Zero) return false; CloseDesktop(d); double w = (screen.r - screen.l) / (double)X, h = (screen.b - screen.t) / (double)Y;
+        EnumWindows((o, l) => {
+            if (o == show || o == touch) return false; if (!IsWindowVisible(o) || IsIconic(o)) return true; int cloaked; if (DwmGetWindowAttribute(o, 14, out cloaked, 4) >= 0 && cloaked != 0) return true;
+            var name = Name(o); if (name == "Progman" || name == "WorkerW") { below = true; return true; } int ex = GetWindowLongW(o, -20); if ((ex & 0x20) != 0) return true; int k, how; byte a; if ((ex & 0x80000) != 0 && GetLayeredWindowAttributes(o, out k, out a, out how) && (how & 2) != 0 && a < 60) return true;
+            Rect r; if (DwmGetWindowAttribute(o, 9, out r, 16) < 0) return true;
+            for (int y = 0; y < Y; y++) for (int x = 0; x < X; x++) { double px = screen.l + (x + .5) * w, py = screen.t + (y + .5) * h; if (!hidden[y * X + x] && px >= r.l && px < r.r && py >= r.t && py < r.b) { hidden[y * X + x] = true; left--; } }
+            return true;
+        }, IntPtr.Zero);
+        under = below; return left > X * Y * .02;
+    }
+    static void Wall() {
+        var path = new StringBuilder(520); SystemParametersInfoW(0x73, 520, path, 0); var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper"); if (!File.Exists(file)) file = path.ToString();
+        var stamp = path.Length > 0 && File.Exists(file) ? file + File.GetLastWriteTimeUtc(file).Ticks : "none"; if (stamp == wallRead) return; wallRead = stamp; gpu.Drop(gpu.Back); gpu.Drop(scene.wall); gpu.Back = scene.wall = null; dirty = true; if (stamp == "none") return;
+        try {
+            using (var from = new MemoryStream(File.ReadAllBytes(file))) using (var pic = new Bitmap(from)) using (var big = new Bitmap(gpu.W, gpu.H, PixelFormat.Format32bppPArgb)) using (var tiny = new Bitmap(32, 18, PixelFormat.Format32bppPArgb)) {
+                double k = Math.Max(gpu.W / (double)pic.Width, gpu.H / (double)pic.Height), w = pic.Width * k, h = pic.Height * k;
+                using (var g = Graphics.FromImage(big)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(pic, (float)(gpu.W - w) / 2, (float)(gpu.H - h) / 2, (float)w, (float)h); }
+                using (var g = Graphics.FromImage(tiny)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(big, new Rectangle(0, 0, 32, 18)); } scene.wall = gpu.Upload(big, false); gpu.Back = gpu.Upload(tiny, false);
+            }
+        } catch (Exception e) { Log(e); }
+    }
+    static void Tend() {
+        if (Now - tended < 400) return; double since = Math.Min(1000, Now - tended); tended = Now; Settings(); var t = DateTime.Now; var c = CultureInfo.CurrentCulture;
+        var time = t.ToString(c.DateTimeFormat.ShortTimePattern.Contains("H") ? "H:mm" : "h:mm", CultureInfo.InvariantCulture); if (time != scene.time) { scene.time = time; scene.date = t.ToString("dddd, ", c) + t.ToString(c.DateTimeFormat.MonthDayPattern, c); dirty = true; }
+        var file = Path.Combine(home, "order"); if (File.Exists(file)) try { var what = File.ReadAllText(file).Trim(); File.Delete(file); if (what == "quit") Over = true; else if (what == "reset") { scene.moved.Clear(); Keep(); dirty = true; } else if (what == "open") Open(true); } catch (IOException) { }
+        if (!full_) {
+            bool under, was = seen; seen = Seen(out under) && Wanted(since); if (seen && !was) dirty = true; ShowWindow(show, Hidden ? 0 : 4); ShowWindow(touch, Hidden ? 0 : 4);
+            // Win+D lifts the desktop over all windows, and this with it.
+            if (under) { raised = true; Order_(Top); SetWindowPos(show, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
+        }
+        if (Now - slow > 2000) { slow = Now; if (seen) { Wall(); double v = scene.volume; bool m = scene.muted; if (!scene.knob) Loud.Read(scene); if (v != scene.volume || m != scene.muted) dirty = true; } int moves; if (SystemParametersInfoW(0x1042, 0, out moves, 0)) Ani.Calm = moves == 0; }
+    }
+    [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    static bool Hidden; static double looked = -9999; static bool skylight;
+    // Skylight runs the plugin every few seconds, which leaves a sign. Without Skylight nothing is shown. When only the sign is missing, the plugin was turned off.
+    static bool Wanted(double since) {
+        if (free) return true; if (Now - looked > 4000) { looked = Now; var all = Process.GetProcessesByName("skylight"); skylight = all.Length > 0; foreach (var p in all) p.Dispose(); }
+        var sign = Path.Combine(home, "alive"); bool fresh = File.Exists(sign) && Math.Abs((DateTime.UtcNow - File.GetLastWriteTimeUtc(sign)).TotalSeconds) < 50; stale = skylight && !fresh ? stale + since : 0; if (stale > 40000) { Over = Off = true; } Hidden = !skylight; return !Hidden;
+    }
+    public static bool Off;
+
+    static void Log(Exception e) { try { File.WriteAllText(Path.Combine(home, "error.txt"), DateTime.Now + "\r\n" + e); } catch (Exception) { } }
+    public static int Frames; public static double Busy;
+
+    public static void Run(string folder, bool alone) {
+        home = folder; free = alone; Directory.CreateDirectory(home); SetThreadDpiAwarenessContext((IntPtr)(-4)); proc = Heard; var c = new Class { proc = proc, name = "SkylightLyrics" }; RegisterClassW(ref c);
+        Recent.Load(home); screenWanted = Of(Read("settings.json"), "screen", "main"); kept = Read("state.json") ?? kept; styleSeen = Of<string>(kept, "styleSeen", null); placeSeen = Of<string>(kept, "placeSeen", null); Build(); scene.look.style = Math.Max(0, Math.Min(2, Of(kept, "style", 0)));
+        object where; if (kept.TryGetValue("moved", out where) && where is Dictionary<string, object>) foreach (var m in (Dictionary<string, object>)where) try { var p = (object[])m.Value; scene.moved[m.Key] = new PointF(Convert.ToSingle(p[0]), Convert.ToSingle(p[1])); } catch (Exception) { }
+        Tell(); int trouble = 0;
+        while (!Over) {
+            Msg m; while (PeekMessageW(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessageW(ref m); }
+            try {
+                if (lost || gpu.Lost) { if (scene.full) Open(false); Thread.Sleep(300); Build(); } Listen(); Tend(); if (closing && Now - closed > 950) { closing = false; full_ = false; Low(); Region(true); dirty = true; }
+                if (!seen && !full_) { MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 400, 0x4ff, 4); continue; }
+                Pt p; GetCursorPos(out p); bool moved = p.x != mouse.x || p.y != mouse.y; mouse = p;
+                if (moved || dirty) {
+                    var at = WindowFromPoint(p); bool mine = at == touch || down != null; var hit = mine ? scene.Under(p.x - screen.l, p.y - screen.t) : null; var id = down != null ? down : hit == null ? "" : hit.id; if (id != scene.hover) { scene.hover = id; dirty = true; }
+                    if (moved && down == null && (mine || Desktop(at)) && p.x >= screen.l && p.x < screen.r && p.y >= screen.t && p.y < screen.b) { scene.mx = (p.x - screen.l) * 2.0 / gpu.W - 1; scene.my = (p.y - screen.t) * 2.0 / gpu.H - 1; dirty = true; }
+                }
+                if (scene.full && !scene.quiet && Now - stirred > 2200 && (scene.hover == "back" || scene.hover == "")) { scene.quiet = true; SetCursor(IntPtr.Zero); dirty = true; }
+                if (dirty || scene.Pace > 0) {
+                    int pace = dirty ? 2 : scene.Pace; dirty = false; double began = Now; scene.Draw(Now, 3 - pace); Region(false); Frames++; double took = Now - began; Busy += took; if (took < 4) Thread.Sleep(pace == 2 ? 8 : 24);
+                } else MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 60, 0x4ff, 4);
+                trouble = 0;
+            } catch (Exception e) { Log(e); if (++trouble > 5) throw; lost = true; Thread.Sleep(500 * trouble); }
+        }
+        UnregisterHotKey(touch, 1); DestroyWindow(show); DestroyWindow(touch); gpu.Dispose();
+    }
+}
+}
+'@
