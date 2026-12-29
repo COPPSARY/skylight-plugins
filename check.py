@@ -32,6 +32,9 @@ SHELLS = {
     "sh", "bash", "zsh", "dash", "fish", "env", "osascript", "open", "python", "python3", "pythonw", "py", "node",
     "perl", "ruby", "curl", "wget", "msiexec", "certutil", "forfiles", "schtasks", "sudo",
 }
+# The only ones with programs, and where their releases are. Skylight knows the same two, and takes no others.
+PROGRAMS = {"skylight-dock": "COPPSARY/skylight", "skylight-control": "COPPSARY/skylight-control"}
+LARGE = 32 * 1024 * 1024
 BOTH = {"kind", "updates", "github", "systems", "skylight", "license", "needs"}
 APP = {"name", "description", "author", "website", "command"}
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)
@@ -233,6 +236,25 @@ def listing(v, app):
     return systems, needs
 
 
+def programs(id_, v):
+    """The programs of our own plugins. They are not here, but in a release."""
+    if v is None:
+        return []
+    need(id_ in PROGRAMS, "Only Skylight's own plugins have programs")
+    need(isinstance(v, list) and 0 < len(v) <= 3, "programs has to be a list of 1 to 3")
+    for one in v:
+        need(isinstance(one, dict) and set(one) == {"path", "size", "sha256", "from"}, "Each of the programs has path, size, sha256 and from")
+        path = one["path"]
+        need(isinstance(path, str) and PART.fullmatch(path) and path.endswith(".exe"), "A program has to be an .exe")
+        need(type(one["size"]) is int and 0 < one["size"] <= LARGE, f"{path} is too large")
+        need(re.fullmatch(r"[0-9a-f]{64}", str(one["sha256"])), f"{path} needs its sha256")
+        place = rf"https://github\.com/{re.escape(PROGRAMS[id_])}/releases/download/v\d+\.\d+\.\d+/{re.escape(path)}"
+        need(re.fullmatch(place, str(one["from"])), f"{path} has to come from a release of {PROGRAMS[id_]}")
+    need(len({one["path"].lower() for one in v}) == len(v), "A program is there twice")
+    need(len({one["from"].split("/")[-2] for one in v}) == 1, "All programs have to be from the same release")
+    return v
+
+
 def plugin(folder):
     """One plugin as the list has it, or what is wrong with it."""
     need(ID.fullmatch(folder.name) and len(folder.name) <= 40 and not RESERVED.fullmatch(folder.name),
@@ -241,7 +263,9 @@ def plugin(folder):
     about = object_(folder, "listing.json")
     need(about.get("kind") in ("folder", "app"), 'kind has to be "folder" or "app"')
     app = about["kind"] == "app"
+    brought = programs(folder.name, about.pop("programs", None))
     systems, needs = listing(about, app)
+    need(not brought or not app and systems == ["windows"], "Programs are for a folder plugin for Windows")
     if app:
         need(set(found) == {"listing.json", "logo.png"}, "An app has only listing.json and logo.png here")
         said, command = details(about), commands(about, systems)
@@ -258,6 +282,8 @@ def plugin(folder):
         if "settings" in own:
             settings(own["settings"])
         for one in command.values():
+            if one[0] in {b["path"] for b in brought}:
+                continue
             kinds = STARTERS.get(one[0])
             need(kinds, f"command has to start with one of {', '.join(STARTERS)}")
             good = len(one) > 1 and one[1] in found and Path(one[1]).suffix in kinds
@@ -268,6 +294,7 @@ def plugin(folder):
         "id": folder.name, "kind": about["kind"], **said, "command": command, "systems": systems, "needs": needs,
         "skylight": about["skylight"], "updates": about["updates"], "license": about["license"], "github": about["github"],
         "files": [{"path": p, "size": len(d), "sha256": hashlib.sha256(d).hexdigest()} for p, d in sent.items()],
+        **({"programs": brought} if brought else {}),
     }
 
 
@@ -325,9 +352,13 @@ def compare(root, before, good, bad, by):
             continue
         if was["github"] != by:
             tell.append(f"{id_} belongs to {was['github']}, not to {by}. Ask them first.")
-        if now["kind"] != was["kind"]:
+        for one in now.get("programs", []):
+            if one not in was.get("programs", []):
+                tell.append(f"{id_} has a new program: {one['from']}")
+        # Skylight's own may change, as it knows them by their id.
+        if now["kind"] != was["kind"] and id_ not in PROGRAMS:
             bad[id_] = "An app cannot become a folder plugin with the same id, nor the other way round"
-        elif now["kind"] == "folder" and now["files"] != was["files"] and numbers(now["version"]) <= numbers(was["version"]):
+        elif now["kind"] == was["kind"] == "folder" and (now["files"], now.get("programs")) != (was["files"], was.get("programs")) and numbers(now["version"]) <= numbers(was["version"]):
             bad[id_] = f"It changed, so its version has to be higher than {was['version']}"
         if now["command"] != was["command"]:
             tell.append(f"{id_} has a new command: {json.dumps(now['command'])}")

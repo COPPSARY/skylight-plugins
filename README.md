@@ -12,7 +12,9 @@ A maintainer looked at this version of the plugin before it came in. It does **n
 can do all that you can, and people miss things. Only install what you need, from authors you trust.
 
 - **A plugin with its files here:** the files you get are exactly the ones that were looked at.
-- **An app that adds itself**, such as Skylight Control: only its entry here was looked at, not the app.
+- **An app that adds itself**: only its entry here was looked at, not the app.
+- **Skylight Dock and Skylight Control** are ours. They are programs, so they come from our own releases on GitHub, and
+  Skylight checks that they are exactly the ones named here.
 
 Found something harmful? Please [report it in private](https://github.com/COPPSARY/skylight-plugins/security/advisories/new).
 
