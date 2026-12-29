@@ -1,6 +1,8 @@
-shapes.txt has the outlines of letters from a font, turned into plain text and scaled. The font itself is not included.
+shapes.txt has the outlines of letters from a font, turned into plain text and scaled. That font itself is not included.
 
 Outfit Bold, Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts). SIL Open Font License 1.1, below. Its outlines stay under that license.
+
+khmer.ttf is Noto Sans Khmer, Copyright 2022 The Noto Project Authors (https://github.com/notofonts/khmer), at its bold weight and with fewer letters. It is called Noto Sans Khmer Lyrics here. SIL Open Font License 1.1, below.
 
 ============================================================
 

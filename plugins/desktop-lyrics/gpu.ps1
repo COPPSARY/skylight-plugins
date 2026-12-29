@@ -2,7 +2,7 @@
 # It is C# that Windows' own PowerShell compiles when the plugin starts. Only parts that come with Windows are used.
 @'
 namespace Lyr {
-using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.Drawing.Imaging;
+using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.Drawing.Imaging; using System.Drawing.Text;
 using System.Globalization; using System.IO; using System.Linq; using System.Runtime.InteropServices; using System.Text;
 
 // Each lists the functions of Windows in their order. Those that are not used are only counted: x3 is the one at place 3.
@@ -144,7 +144,12 @@ public class Tex { public IntPtr tex, view; public int w, h; public double wide,
 public class Shapes {
     public class One { public float wide; public string path; }
     public static Dictionary<string, Dictionary<char, One>> All = new Dictionary<string, Dictionary<char, One>>();
+    // Khmer letters change with those beside them, so they are not in the file of shapes, but in the font that Skylight has too.
+    static PrivateFontCollection mine; static readonly object hand = new object();
+    public static bool Khmer(string t) { return mine != null && t.Any(c => c >= 0x1780 && c <= 0x17FF || c >= 0x19E0 && c <= 0x19FF); }
+    public static Font Font(string t, string other, float size) { if (!Khmer(t)) return new Font(other, size, FontStyle.Regular, GraphicsUnit.Pixel); lock (hand) using (var f = mine.Families[0]) return new Font(f, size, FontStyle.Regular, GraphicsUnit.Pixel); }
     public static void Read(string file) {
+        var khmer = Path.Combine(Path.GetDirectoryName(file), "khmer.ttf"); if (mine == null && File.Exists(khmer)) { var all = new PrivateFontCollection(); all.AddFontFile(khmer); if (all.Families.Length > 0) mine = all; }
         Dictionary<char, One> set = null; One last = null; var more = new StringBuilder();
         foreach (var line in File.ReadAllLines(file, Encoding.UTF8)) {
             if (line.Length == 0 || line[0] == '#') continue;
@@ -179,8 +184,9 @@ public class Shapes {
         if (own) foreach (char c in word) if (!all.ContainsKey(c)) own = false;
         wide = 0;
         if (own) { foreach (char c in word) { Add(path, all[c].path, wide, 0, true); wide += all[c].wide + between; } wide -= between; return path; }
-        bool plain = set == "plain"; var kind = plain ? FontStyle.Regular : FontStyle.Bold;
-        using (var family = new FontFamily(plain ? "Arial" : "Segoe UI")) {
+        bool plain = set == "plain", khmer = Khmer(word); var kind = plain || khmer ? FontStyle.Regular : FontStyle.Bold;
+        // Only one thread may use a font at a time.
+        lock (hand) using (var family = khmer ? mine.Families[0] : new FontFamily(plain ? "Arial" : "Segoe UI")) {
             var how = new StringFormat(StringFormat.GenericTypographic); how.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
             float up = 1000f * family.GetCellAscent(kind) / family.GetEmHeight(kind);
             path.AddString(word, family, (int)kind, 1000, new PointF(0, -up), how);
@@ -191,20 +197,37 @@ public class Shapes {
     }
 }
 
+// What the glass is like. The numbers are those of Skylight's own glass: percent, and blur in units of the design.
+public class Pane {
+    public double cover = 34, blur = 9, vivid = 150, edge = 50, shine = 40, bend = 50; public Col? tint = Col.Hex(0x101116);
+    public static Pane Of(string kind) {
+        if (kind == "frosted") return new Pane { cover = 56, blur = 30, vivid = 125, edge = 34, shine = 24, tint = Col.Hex(0x1e222a) };
+        if (kind == "clear") return new Pane { cover = 18, blur = 3, vivid = 120, edge = 62, shine = 48, tint = Col.Hex(0) }; return new Pane();
+    }
+    // The glass that is chosen for the island. If that is a plain colour or a picture, its colour is kept, and it is glass here.
+    public static Pane Skylight(string settings) {
+        Func<string, string> get = name => { var m = System.Text.RegularExpressions.Regex.Match(settings, "^theme" + name + " *= *([^\r\n]*)", System.Text.RegularExpressions.RegexOptions.Multiline); return m.Success ? m.Groups[1].Value.Trim() : ""; };
+        var p = new Pane(); int colour; if (get("_colour").StartsWith("#") && int.TryParse(get("_colour").Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out colour)) p.tint = Col.Hex(colour); if (get("") != "glass") return p;
+        Func<string, double, double, double> num = (name, most, other) => { double v; return double.TryParse(get(name), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? Math.Max(0, Math.Min(most, v)) : other; };
+        p.cover = num("_cover", 100, p.cover); p.blur = num("_blur", 60, p.blur); p.vivid = num("_vivid", 200, p.vivid); p.edge = num("_edge", 100, p.edge); p.shine = num("_shine", 100, p.shine); return p;
+    }
+    public bool Same(Pane o) { return o != null && cover == o.cover && blur == o.blur && vivid == o.vivid && edge == o.edge && shine == o.shine && bend == o.bend && tint.HasValue == o.tint.HasValue && (!tint.HasValue || tint.Value.r == o.tint.Value.r && tint.Value.g == o.tint.Value.g && tint.Value.b == o.tint.Value.b); }
+}
+
 public class Gpu : IDisposable {
     [DllImport("d3d11")] static extern int D3D11CreateDevice(IntPtr adapter, int kind, IntPtr soft, int flags, IntPtr levels, int n, int sdk, out IDevice d, out int level, out IContext c);
     [DllImport("dcomp")] static extern int DCompositionCreateDevice(IDxgiDevice d, ref Guid id, out IComp c);
     [DllImport("d3dcompiler_47")] static extern int D3DCompile([MarshalAs(UnmanagedType.LPStr)] string code, IntPtr size, IntPtr name, IntPtr defs, IntPtr inc, [MarshalAs(UnmanagedType.LPStr)] string entry, [MarshalAs(UnmanagedType.LPStr)] string target, int f1, int f2, out IBlob made, out IBlob wrong);
 
     const string Code = @"
-cbuffer All : register(b0) { float4 screen; float4 ca; float4 cb; float4 cc; float4 edge; };
+cbuffer All : register(b0) { float4 screen; float4 ca; float4 cb; float4 cc; float4 edge; float4 pane; float4 rims; };
 Texture2D tex : register(t0); Texture2D back : register(t1); SamplerState smp : register(s0);
 struct V { float4 pos : SV_Position; float4 uv : TEXCOORD0; float4 c : COLOR0; float4 d : COLOR1; float4 how : TEXCOORD1; };
 V vs(float4 pos : POSITION, float4 uv : TEXCOORD0, float4 c : COLOR0, float4 d : COLOR1, float4 how : TEXCOORD1) { V o; o.pos = pos; o.uv = uv; o.c = c; o.d = d; o.how = how; return o; }
 float box(float2 p, float2 b, float r) { float2 q = abs(p) - b + r; return length(max(q, 0)) + min(max(q.x, q.y), 0) - r; }
 float wob(float s, float t, float k) { return .5 + .27 * sin(s * 2.1 + t * .42 + k) + .23 * sin(s * 5.3 - t * .61 + k * 2.3); }
 float noise(float2 p) { return frac(52.9829189 * frac(dot(p, float2(.06711056, .00583715)))); }
-float4 ps(V i) : SV_Target {
+float4 one(V i) {
     int kind = (int)(i.how.x + .5);
     float2 at = i.uv.xy, half_ = i.uv.zw * .5;
     if (kind == 0) return i.c * tex.SampleBias(smp, at, i.how.y).a;                       // letters
@@ -228,13 +251,27 @@ float4 ps(V i) : SV_Target {
     float2 p = at / i.uv.zw + .5;
     if (kind == 2) return float4(tex.Sample(smp, p).rgb, 1) * i.c * in_;                  // a picture with round corners
     float4 c = lerp(i.c, i.d, saturate(p.x * .75 + p.y * .25));                           // a plate
-    if (kind == 6) c = float4(lerp(back.Sample(smp, i.pos.xy / screen.xy).rgb * i.d.r, i.c.rgb / max(i.c.a, .001), .62), 1) * i.d.a;
+    if (kind == 6) {                                                                      // glass: the wallpaper, bent at the edge and blurred
+        float2 way = float2(ddx(d), ddy(d)); way /= max(length(way), .0001);
+        float near = saturate(1 + d / (.62 * min(half_.x, half_.y))), turn = noise(i.pos.xy) * 6.283; float3 sum = 0;
+        float2 from = i.pos.xy - way * near * near * near * pane.y * edge.z;
+        [unroll] for (int e = 0; e < 14; e++) {
+            float far = sqrt((e + .5) / 14), way_ = e * 2.39996 + turn;
+            sum += back.SampleLevel(smp, (from + float2(cos(way_), sin(way_)) * far * pane.x * edge.z) / screen.xy, rims.w).rgb;
+        }
+        sum /= 14; sum = saturate(lerp(dot(sum, float3(.3, .59, .11)), sum, pane.z)) * i.d.r;
+        float top = saturate(1 - p.y); sum = lerp(sum, i.c.rgb / max(i.c.a, .001), pane.w) + rims.x * (.1 * top * top + .22 * near * near * top);
+        c = float4(sum + (noise(i.pos.xy + 7) - .5) / 255, 1) * i.d.a;
+    }
     float rim = saturate((d + 2.2 * edge.z) / soft), up = saturate(-at.y / half_.y);
     c.rgb += rim * (.12 + .5 * up * up) * i.how.z * c.a;
     float foot = saturate((d + 3.4 * edge.z) / soft) * saturate(at.y / half_.y * 4 - 3);
     c.rgb = lerp(c.rgb, ca.rgb * c.a, foot * i.how.w);
     return min(c, c.a) * in_;                                                             // no colour can be brighter than it is thick
-}";
+}
+// All of it comes and goes together. The light is drawn twice, so not the first time.
+float4 ps(V i) : SV_Target { float4 c = one(i); return (int)(i.how.x + .5) == 4 ? c : c * rims.y; }
+";
 
     IDevice dev; IContext ctx; IChain chain; IComp comp; ICompTarget target; ICompVisual visual;
     IntPtr rtv, buffer, cbuf, vs, ps, layout, over, add, sampler, raster, backTex; Tex light; IntPtr lightTo; int format = 87;
@@ -273,7 +310,7 @@ float4 ps(V i) : SV_Target {
         Ok(dev.CreateInputLayout(e, 5, a.Pointer(), a.Size(), out layout), "CreateInputLayout");
         Marshal.ReleaseComObject(a); Marshal.ReleaseComObject(b);
         var vb = new BufferDesc { size = v.Length * 4, usage = 2, bind = 1, cpu = 0x10000 }; Ok(dev.CreateBuffer(ref vb, IntPtr.Zero, out buffer), "CreateBuffer");
-        var c = new BufferDesc { size = 80, usage = 2, bind = 4, cpu = 0x10000 }; Ok(dev.CreateBuffer(ref c, IntPtr.Zero, out cbuf), "CreateBuffer");
+        var c = new BufferDesc { size = 112, usage = 2, bind = 4, cpu = 0x10000 }; Ok(dev.CreateBuffer(ref c, IntPtr.Zero, out cbuf), "CreateBuffer");
         over = Blend(6); add = Blend(2);
         var s = new SamplerDesc { filter = 0x15, u = 3, v = 3, w = 3, cmp = 1, aniso = 1, max = float.MaxValue }; Ok(dev.CreateSamplerState(ref s, out sampler), "CreateSamplerState");
         var r = new RasterDesc { fill = 3, cull = 1, depthClip = 0 }; Ok(dev.CreateRasterizerState(ref r, out raster), "CreateRasterizerState");
@@ -365,7 +402,7 @@ float4 ps(V i) : SV_Target {
     public void Plate(Mat m, double x, double y, double w, double h, double r, Col c, double a, Col d, double b, double rim, double foot) { Quad(m, x, y, w, h, 1.5, true, null, Pre(c, a), Pre(d, b), 1, (float)r, (float)rim, (float)foot); }
     public void Plate(Mat m, double x, double y, double w, double h, double r, Col c, double a) { Plate(m, x, y, w, h, r, c, a, c, a, 0, 0); }
     public void Glass(Mat m, double x, double y, double w, double h, double r, Col c, double a, double seen) {
-        if (Back == null) Plate(m, x, y, w, h, r, c, a * .85, c, a * .85, .5, 0); else Quad(m, x, y, w, h, 1.5, true, null, Pre(c, 1), new[] { (float)seen, 0, 0, (float)(a * Alpha) }, 6, (float)r, .5f, 0);
+        if (Back == null) Plate(m, x, y, w, h, r, c, a * .85, c, a * .85, .5, 0); else Quad(m, x, y, w, h, 1.5, true, null, Pre(c, 1), new[] { (float)seen, 0, 0, (float)(a * Alpha) }, 6, (float)r, (float)(Pane.edge / 100), 0);
     }
     public void Shadow(Mat m, double x, double y, double w, double h, double r, double soft, double a) { Quad(m, x, y, w, h, soft, true, null, Pre(new Col(0, 0, 0), a), None, 3, (float)r, (float)soft, 0); }
     // Letters on a bent sheet of nx by ny pieces. place gives where each point of it is.
@@ -378,14 +415,16 @@ float4 ps(V i) : SV_Target {
         Batch(t, from);
     }
     public void Light(Mat m, double w, double h) { if (LightOn > 0) Ready(m, light, 0, 0, w, h, 1); }
-    public double LightOn, Thick, Time, Waited;
+    public double LightOn, Thick, Time, Waited, Seen = 1; public Pane Pane = new Pane();
 
     static void Four(float[] to, int at, Col c) { to[at] = c.r; to[at + 1] = c.g; to[at + 2] = c.b; to[at + 3] = 1; }
     public void Begin() { n = 0; parts.Clear(); Add = false; Alpha = 1; }
     // Draws all at once. every is how many beats of the screen to wait.
     public void End(Col a, Col b, Col c, int every) {
-        Mapped m; var k = new float[20]; k[0] = W; k[1] = H; k[2] = (float)Time; Four(k, 4, a); Four(k, 8, b); Four(k, 12, c); k[16] = (float)Thick; k[17] = (float)LightOn; k[18] = (float)S;
-        Ok(ctx.Map(cbuf, 0, 4, 0, out m), "Map"); Marshal.Copy(k, 0, m.data, 20); ctx.Unmap(cbuf, 0);
+        Mapped m; var k = new float[28]; k[0] = W; k[1] = H; k[2] = (float)Time; Four(k, 4, a); Four(k, 8, b); Four(k, 12, c); k[16] = (float)Thick; k[17] = (float)LightOn; k[18] = (float)S;
+        k[20] = (float)Pane.blur; k[21] = (float)(Pane.bend * 1.1); k[22] = (float)(Pane.vivid / 100); k[23] = (float)(Pane.cover / 100); k[24] = (float)(Pane.shine / 100); k[25] = (float)Seen;
+        k[27] = Back == null ? 0 : (float)Math.Max(0, Math.Log(Math.Max(1, Pane.blur * S * .55 * Back.w / W), 2));
+        Ok(ctx.Map(cbuf, 0, 4, 0, out m), "Map"); Marshal.Copy(k, 0, m.data, 28); ctx.Unmap(cbuf, 0);
         // The light is drawn small first, as it is soft anyway.
         int main = n; Quad(new Mat(), 0, 0, W / S, H / S, 0, false, null, None, None, 4, 0, 0, 0); parts.Last().count -= 6;
         if (ctx.Map(buffer, 0, 4, 0, out m) < 0) { Lost = true; return; } Marshal.Copy(v, 0, m.data, n); ctx.Unmap(buffer, 0);

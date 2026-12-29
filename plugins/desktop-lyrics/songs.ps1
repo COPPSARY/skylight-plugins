@@ -10,7 +10,8 @@ public class Word { public string t; public int line, order; public double at, t
 public class Line { public double at; public string text; }
 
 // One in the list. id is what Spotify calls it, if that is known.
-public class Row { public string title = "", by = "", id; public int no; public Song song; public Ani at = new Ani(0); public bool placed; }
+// art has the cover of one that was searched for, and none is set when Spotify seems not to have it.
+public class Row { public string title = "", by = "", id, picture, album; public bool none; public int no; public Song song, art; public Ani at = new Ani(0); public bool placed; }
 // real: these are the songs of the album in their order, and not just more of the singer.
 public class Album { public string name = "", by = ""; public bool real; public List<Row> rows = new List<Row>(); }
 
@@ -131,7 +132,9 @@ public static class Lyrics {
     }
     // Whether two titles are the same song.
     public static bool Same(string a, string b, string by) { var x = Name(a, by); var y = Name(b, by); return x != null && y != null && Bare(x) == Bare(y) && Version(a) == Version(b); }
-    static string Version(string title) { var words = Regex.Split(title.ToLowerInvariant(), "[^\\p{L}\\p{N}]+"); return string.Join(" ", Versions.Where(v => words.Contains(v)).ToArray()); }
+    // Whether one of the singers is the same.
+    public static bool Sung(string a, string b) { var y = Names(b).Select(Bare).Where(n => n.Length > 0).ToList(); return Names(a).Select(Bare).Any(n => n.Length > 0 && y.Any(o => o.Contains(n) || n.Contains(o))); }
+    public static string Version(string title) { var words = Regex.Split(title.ToLowerInvariant(), "[^\\p{L}\\p{N}]+"); return string.Join(" ", Versions.Where(v => words.Contains(v)).ToArray()); }
     // The parts of a title such as Singer - Song (feat. Guest) [Official Video].
     public static List<string> Pieces(string title) {
         return Regex.Split(title, "[()\\[\\]|\"]| - ").Select(p => Regex.Replace(p, "( feat| ft\\.| ft ).*$", "", RegexOptions.IgnoreCase | RegexOptions.Singleline).Trim()).Where(p => Bare(p).Length > 0).ToList();
@@ -156,7 +159,7 @@ public static class Lyrics {
 
 // The songs of the album, from the public list of Apple's shop, and what Spotify calls them, from ListenBrainz.
 public static class Albums {
-    const string Shop = "https://itunes.apple.com", Links = "https://labs.api.listenbrainz.org/spotify-id-from-metadata/json";
+    public const string Shop = "https://itunes.apple.com"; const string Links = "https://labs.api.listenbrainz.org/spotify-id-from-metadata/json";
     static readonly Dictionary<string, Album> had = new Dictionary<string, Album>();
 
     public static void Find(Song s) {
@@ -170,7 +173,7 @@ public static class Albums {
         });
         work.IsBackground = true; work.Start();
     }
-    static List<Dictionary<string, object>> Results(object said) { var all = said as Dictionary<string, object>; object r; return all == null || !all.TryGetValue("results", out r) || !(r is object[]) ? new List<Dictionary<string, object>>() : ((object[])r).OfType<Dictionary<string, object>>().ToList(); }
+    public static List<Dictionary<string, object>> Results(object said) { var all = said as Dictionary<string, object>; object r; return all == null || !all.TryGetValue("results", out r) || !(r is object[]) ? new List<Dictionary<string, object>>() : ((object[])r).OfType<Dictionary<string, object>>().ToList(); }
     static int Number(Dictionary<string, object> v, string name) { object o; return v.TryGetValue(name, out o) && o is int ? (int)o : 0; }
     static string Id(Dictionary<string, object> v, string name) { object o; return v.TryGetValue(name, out o) && (o is int || o is long) ? Convert.ToString(o, CultureInfo.InvariantCulture) : null; }
     // Apple adds what kind it is, and others which edition.
@@ -206,9 +209,49 @@ public static class Albums {
     }
     public static void Name(List<Row> rows, string album, Func<string, string, object> ask) {
         var want = rows.Where(r => r.id == null).Take(60).ToList(); if (want.Count == 0) return;
-        var said = ask(Links, new JavaScriptSerializer().Serialize(want.Select(r => new { artist_name = Lyrics.Names(r.by).FirstOrDefault() ?? r.by, release_name = album, track_name = Lyrics.Pieces(r.title).FirstOrDefault() ?? r.title }))) as object[];
+        var said = ask(Links, new JavaScriptSerializer().Serialize(want.Select(r => new { artist_name = Lyrics.Names(r.by).FirstOrDefault() ?? r.by, release_name = r.album ?? album, track_name = r.art != null && Lyrics.Version(r.title).Length > 0 ? r.title : Lyrics.Pieces(r.title).FirstOrDefault() ?? r.title }))) as object[];
         if (said == null || said.Length != want.Count) return;
         for (int i = 0; i < said.Length; i++) { object ids; var one = said[i] as Dictionary<string, object>; if (one == null || !one.TryGetValue("spotify_track_ids", out ids)) continue; var first = ids is object[] ? ((object[])ids).OfType<string>().FirstOrDefault() : null; if (first != null && Regex.IsMatch(first, "^[A-Za-z0-9]{22}$")) want[i].id = first; }
+    }
+}
+
+// Songs by what the user types, from the same shop.
+public static class Search {
+    // state is what to say while there is nothing to pick. covers goes up with each cover that came.
+    public class Answer { public string text, state = ""; public List<Row> rows; public volatile int covers; }
+    public static volatile Answer Now; static int turn;
+    public static void For(string text, bool spotify) {
+        int mine = Interlocked.Increment(ref turn); text = text.Trim(); Now = null; if (text.Length == 0) return; string here; try { here = RegionInfo.CurrentRegion.TwoLetterISORegionName; } catch (ArgumentException) { here = "US"; }
+        var work = new Thread(() => {
+            // Not for each letter, only when the typing rests.
+            Thread.Sleep(300); if (mine != turn) return; var a = new Answer { text = text };
+            try { a.rows = Look(text, here, path => Lyrics.Ask(Albums.Shop + path, null)); if (a.rows.Count == 0) a.state = "Nothing found"; } catch (Exception) { a.state = "No answer. Is this PC online?"; }
+            if (mine != turn) return; Now = a; if (a.rows == null || a.rows.Count == 0) return;
+            if (spotify) ThreadPool.QueueUserWorkItem(o => { try { Link(a.rows, (to, what) => Lyrics.Ask(to, what)); a.covers++; } catch (Exception) { } });
+            foreach (var r in a.rows) { if (mine != turn) return; try { r.art.cover = Picture(r.picture); if (r.art.cover != null) { r.art.coverKey = r.picture; a.covers++; } } catch (Exception) { } }
+        });
+        work.IsBackground = true; work.Start();
+    }
+    // On the very album first, and then on any.
+    public static void Link(List<Row> rows, Func<string, string, object> ask) { Albums.Name(rows, "", ask); foreach (var r in rows) r.album = null; Albums.Name(rows, "", ask); foreach (var r in rows) r.none = r.id == null; }
+    public static List<Row> Look(string text, string here, Func<string, object> ask) {
+        foreach (var shop in new[] { here, "US" }.Distinct()) { var all = Rows(ask("/search?media=music&entity=song&limit=30&country=" + shop + "&term=" + Uri.EscapeDataString(text))); if (all.Count > 0) return all; } return new List<Row>();
+    }
+    static List<Row> Rows(object said) {
+        var all = new List<Row>(); var had = new HashSet<string>();
+        foreach (var r in Albums.Results(said)) {
+            string title = Lyrics.Text(r, "trackName"), by = Lyrics.Text(r, "artistName") ?? ""; if (title == null || Lyrics.Text(r, "kind") != "song" || !had.Add(Lyrics.Bare(title) + "\n" + Lyrics.Bare(by))) continue;
+            all.Add(new Row { title = title, by = by, picture = Lyrics.Text(r, "artworkUrl100"), album = Regex.Replace(Lyrics.Text(r, "collectionName") ?? "", " - (Single|EP)$", ""), art = new Song { title = title, by = by } }); if (all.Count == 20) break;
+        }
+        return all;
+    }
+    static Bitmap Picture(string address) {
+        Uri at; if (!Uri.TryCreate(address, UriKind.Absolute, out at) || at.Scheme != "https" || !at.Host.EndsWith(".mzstatic.com")) return null;
+        var ask = (HttpWebRequest)WebRequest.Create(at); ask.UserAgent = "Skylight desktop lyrics"; ask.Timeout = ask.ReadWriteTimeout = 8000;
+        using (var answer = ask.GetResponse()) using (var from = answer.GetResponseStream()) using (var all = new MemoryStream()) {
+            var part = new byte[8192]; int n; while ((n = from.Read(part, 0, part.Length)) > 0) { all.Write(part, 0, n); if (all.Length > 500000) return null; }
+            using (var b = new Bitmap(all)) return new Bitmap(b);
+        }
     }
 }
 

@@ -23,6 +23,9 @@ FILES, BYTES = 20, 512 * 1024
 COMMAND = 60
 LENGTHS = {"name": 40, "description": 120, "author": 40, "version": 16, "website": 200}
 LINE = 400
+# Letters that cannot be written as readable source. Only their outlines and how they join, at most this large.
+FONT = 128 * 1024
+TABLES = {"BASE", "GDEF", "GPOS", "GSUB", "OS/2", "STAT", "cmap", "gasp", "glyf", "head", "hhea", "hmtx", "kern", "loca", "maxp", "name", "post"}
 KINDS = {".py", ".js", ".mjs", ".cjs", ".sh", ".ps1", ".json", ".txt", ".md", ".css", ".html", ".svg", ".csv", ".toml"}
 # Programs that may start a plugin, and the files they start.
 STARTERS = {"python": {".py"}, "python3": {".py"}, "node": {".js", ".mjs", ".cjs"}, "sh": {".sh"}}
@@ -127,6 +130,27 @@ def logo(data):
     need(w == h and 64 <= w <= 1024, f"logo.png is {w} by {h}. It has to be square, from 64 to 1024 pixels")
 
 
+def font(data, path):
+    need(len(data) <= FONT, f"{path} is larger than {FONT // 1024} KB. Leave out the letters that are not needed")
+    need(data[:4] == b"\0\1\0\0" and len(data) >= 12, f"{path} is not a TrueType font")
+    count = struct.unpack(">H", data[4:6])[0]
+    end = 12 + 16 * count
+    need(count and end <= len(data), f"{path} is cut off")
+    parts, names = [], set()
+    for at in range(12, end, 16):
+        name, _, start, size = struct.unpack(">4sIII", data[at:at + 16])
+        name = name.decode("latin-1").strip()
+        need(name in TABLES and name not in names, f"{path} has something a font does not need: {name!r}")
+        names.add(name)
+        parts.append((start, start + size))
+    need({"glyf", "cmap", "head", "name"} <= names, f"{path} has no letters")
+    # Nothing may hide between the parts or after them.
+    for start, stop in sorted(parts):
+        need(end <= start <= end + 3 and stop <= len(data) and not any(data[end:start]), f"{path} has something between its parts")
+        end = stop
+    need(len(data) - end <= 3 and not any(data[end:]), f"{path} has something after its end")
+
+
 def files(folder):
     """Every file of the plugin, by its path."""
     found, seen = {}, set()
@@ -146,12 +170,15 @@ def files(folder):
         data = file.read_bytes()
         if path == "logo.png":
             logo(data)
+        elif file.suffix.lower() == ".ttf":
+            font(data, path)
         else:
             known = file.suffix.lower() in KINDS or file.name in ("LICENSE", "NOTICE")
             need(known, f"{path}: only readable source is taken, no programs, archives or other pictures")
             text(data, path)
         found[path] = data
     need("logo.png" in found, "logo.png is missing")
+    need("NOTICE" in found or not any(path.lower().endswith(".ttf") for path in found), "A font needs its license in a file called NOTICE")
     need(sum(map(len, found.values())) <= BYTES, f"Larger than {BYTES // 1024} KB together")
     return found
 
