@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import check  # noqa: E402
+import release  # noqa: E402
 
 
 class Case(unittest.TestCase):
@@ -180,6 +181,40 @@ class Plugins(Case):
         self.assertEqual(check.everything(self.root)[1], {})
         (self.new / "main.py").write_text("")
         self.refused("only listing.json and logo.png")
+
+    def own(self, **what):
+        """The dock, as release.py writes it."""
+        to = self.root / "plugins/skylight-dock"
+        shutil.rmtree(to, True)
+        self.copy(self.root, "skylight-dock")
+        (to / "main.py").unlink()
+        self.change("plugin.json", to, name="Skylight Dock", command=["skylight-dock.exe"])
+        assets = [{"name": "skylight-dock.exe", "size": 2000000, "digest": "sha256:" + "a" * 64}]
+        programs = release.listed(assets, ["skylight-dock.exe"], "COPPSARY/skylight", "v0.9.0")
+        self.change("listing.json", to, kind="folder", updates="skylight", systems=["windows"], needs=None, programs=[{**programs[0], **what}])
+        return to
+
+    def test_our_own_programs(self):
+        self.own()
+        good, bad = check.everything(self.root)
+        self.assertEqual(bad, {})
+        self.assertEqual(good["skylight-dock"]["programs"][0]["from"], "https://github.com/COPPSARY/skylight/releases/download/v0.9.0/skylight-dock.exe")
+        self.assertNotIn("programs", good["mine"])
+        at = "https://github.com/COPPSARY/skylight/releases/download/v0.9.0/"
+        for what in (
+            {"from": at.replace("COPPSARY", "other") + "skylight-dock.exe"}, {"from": at + "x.exe"}, {"from": at.replace("skylight/", "skylight-control/") + "skylight-dock.exe"},
+            {"from": at.replace("v0.9.0", "latest") + "skylight-dock.exe"}, {"sha256": "a"}, {"size": 99999999}, {"size": 0}, {"path": "../a.exe"}, {"path": "a.dll"},
+        ):
+            with self.subTest(what):
+                self.own(**what)
+                self.assertIn("skylight-dock", check.everything(self.root)[1])
+        programs = json.loads((self.own() / "listing.json").read_text("utf-8"))["programs"]
+        self.change("listing.json", programs=programs)
+        self.refused("Only Skylight's own")
+
+    def test_the_version_is_that_of_the_release(self):
+        new = json.loads(release.manifest(b'{"name": "N", "description": "D", "author": "A", "command": ["x"]}', "1.2.3", "a/b"))
+        self.assertEqual((new["version"], new["website"], new["command"]), ("1.2.3", "https://github.com/a/b", ["x"]))
 
 
 class Changes(Case):
