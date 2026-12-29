@@ -120,7 +120,10 @@ class Talk:
     def state(self, now, **more):
         old = common.read("state.json") or {}
         keep = {k: old[k] for k in ("heard", "answer", "who") if k in old}
-        common.write("state.json", {**keep, "pid": os.getpid(), "now": now, **more})
+        self.write({**keep, "now": now, **more})
+
+    def write(self, state):
+        common.write("state.json", {"pid": os.getpid(), "version": common.VERSION, **state})
 
     def refresh(self):
         """Takes new settings as they are saved."""
@@ -173,10 +176,10 @@ class Talk:
             self.forget()
         elif order == "new" and not self.busy:
             self.forget()
-            common.write("state.json", {"pid": os.getpid(), "now": "ready"})
+            self.write({"now": "ready"})
 
     def run(self):
-        last = 0
+        last = checked = time.monotonic()
         while True:
             now = time.monotonic()
             key = self.s["key"]
@@ -200,6 +203,10 @@ class Talk:
                 last = now
                 self.orders()
                 self.refresh()
+                if now - checked > 10 and not self.busy:
+                    checked = now
+                    if not common.wanted():  # Turned off in Skylight, or removed.
+                        raise SystemExit
                 if self.brain and not self.busy and now - self.used > IDLE:
                     self.forget()
             time.sleep(0.02 if self.hold.state != "up" else 0.04)

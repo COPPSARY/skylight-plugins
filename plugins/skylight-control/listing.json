@@ -2,7 +2,7 @@
   "kind": "app",
   "name": "Skylight Control",
   "description": "Fan modes, temperatures and battery of your laptop",
-  "author": "Skylight",
+  "author": "nithkidd",
   "website": "https://coppsary.github.io/skylight-control.website/",
   "command": [
     "../../../../Local/SkylightControl/skylight-control.exe",

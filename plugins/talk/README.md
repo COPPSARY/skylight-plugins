@@ -9,14 +9,16 @@ Hold a key, talk, and let go. Claude, Codex or Gemini answers on the island.
 
 ## Start
 
-1. Turn Talk on in Skylight under **Settings > Plugins**.
-2. Press **Turn on** on its card.
-3. Hold **Right Ctrl** for two seconds, talk once it says *Listening*, and let go.
+1. Turn Talk on in Skylight under **Settings > Plugins**. The island opens on it.
+2. Hold **Right Ctrl** for two seconds, talk once it says *Listening*, and let go.
+
+From then on it is there whenever Skylight is. **Pause** on its card stops it until you let it go on. You choose there who
+answers, and whether answers are read aloud.
 
 In Skylight, click Talk under **Settings > Plugins** to change the microphone (and test it), the key, how long to hold it,
 and who answers. There is no folder to set: say which one you mean, and it finds it and stays there until you name another.
 After an answer Talk listens again, so you can just talk back. It sends what you said once you pause, and ends when you say
-nothing for a while, say "stop", or tap the key. **Keep listening after an answer** in the settings turns that off.
+nothing for a while, say "stop", or tap the key. **Keep listening** in the settings turns that off.
 Most laptops handle Fn by themselves and never tell Windows, so Fn cannot be the key there.
 
 ## Who answers

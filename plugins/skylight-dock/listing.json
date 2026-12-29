@@ -1,0 +1,18 @@
+{
+  "kind": "folder",
+  "updates": "skylight",
+  "github": "nithkidd",
+  "systems": [
+    "windows"
+  ],
+  "skylight": "0.8.13",
+  "license": "MIT",
+  "programs": [
+    {
+      "path": "skylight-dock.exe",
+      "size": 2342912,
+      "sha256": "3c9c567a7aa8fd03b97778044adf96398a950a8c13ae213b64086fe07f5e6085",
+      "from": "https://github.com/COPPSARY/skylight/releases/download/v0.8.13/skylight-dock.exe"
+    }
+  ]
+}
