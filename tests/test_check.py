@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -105,13 +106,17 @@ class Plugins(Case):
         self.refused("logo.png is missing")
 
     def test_fonts(self):
-        good = (ROOT / "plugins/desktop-lyrics/khmer.ttf").read_bytes()
+        names = [b"cmap", b"gasp", b"glyf", b"head", b"name"]
+        start = 12 + 16 * len(names)
+        good = b"\0\1\0\0" + struct.pack(">4H", len(names), 0, 0, 0)
+        good += b"".join(struct.pack(">4s3I", name, 0, start + 60 * n, 57) for n, name in enumerate(names))
+        good += (b"x" * 57 + b"\0" * 3) * len(names)
         font = self.new / "letters.ttf"
         font.write_bytes(good)
         self.refused("license in a file called NOTICE")
         (self.new / "NOTICE").write_text("SIL Open Font License")
         self.assertIn("mine", check.everything(self.root)[0])
-        for bad in (b"MZ" + good[2:], good + b"MZ12", good[:-40], good.replace(b"gasp", b"fpgm", 1), good[:12], b"", good + b"\0" * check.FONT):
+        for bad in (b"MZ" + good[2:], good + b"MZ12", good[:-3] + b"MZ1", good[:-40], good.replace(b"gasp", b"fpgm", 1), good[:12], b"", good + b"\0" * check.FONT):
             font.write_bytes(bad)
             self.refused("letters.ttf")
 
