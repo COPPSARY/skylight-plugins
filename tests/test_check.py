@@ -163,6 +163,14 @@ class Plugins(Case):
         self.change("plugin.json", settings=[good[0], {**good[3], "label": "A"}])
         self.refused("same label")
 
+    def test_start(self):
+        self.change("plugin.json", start="begin")
+        self.assertEqual(check.everything(self.root)[1], {})
+        for bad in ("", "a b", 5, ["begin"], "x" * 41):
+            with self.subTest(bad):
+                self.change("plugin.json", start=bad)
+                self.refused("start has to be")
+
     def test_apps(self):
         for command in (["app.exe"], ["C:/Windows/System32/cmd.exe", "/c", "x"], ["../../PowerShell.exe"], ["/usr/bin/env", "x"]):
             with self.subTest(command):

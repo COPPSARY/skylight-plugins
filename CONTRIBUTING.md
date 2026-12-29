@@ -37,6 +37,7 @@ one your app writes to its `plugin.json`, as people only see a ✓ then. See
 - `logo.png` is a square PNG, from 64 to 1024 pixels.
 - Everything else is source that a person can read: no programs, archives or minified code. At most 20 files and 512 KB.
 - If there are `settings`, Skylight can show all of them. It leaves out what is wrong without a word.
+- `start`, if it is there, is the `id` of an action. Skylight does it when the plugin is turned on and when Skylight starts.
 - The command is `python`, `python3`, `node` or `sh` with a file of the plugin, and at most 60 characters long.
 
 A maintainer looks at these:
@@ -44,6 +45,7 @@ A maintainer looks at these:
 - It does what its description says, and nothing else.
 - It does not download and run other code, nor install packages.
 - It reads and sends only what it needs. If it sends anything, its description or a `README.md` beside it says so.
+- What `start` does is needed for the plugin to work, and nothing of it stays once the plugin is turned off.
 - It asks for no passwords. Keys stay in a file or the keychain of the user, never in the plugin.
 - Its name and logo are yours to use.
 

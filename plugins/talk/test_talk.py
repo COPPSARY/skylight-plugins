@@ -161,15 +161,17 @@ class Tests(unittest.TestCase):
         try:
             given = {f["id"]: f.get("default", "") for f in json.loads((common.HERE / "plugin.json").read_text("utf-8"))["settings"] if f["type"] != "button"}
             os.environ["SKYLIGHT_SETTINGS"] = json.dumps({**given, "gemini_key": "secret", "key": "120", "mic": "Jack", "start": True})
-            self.assertTrue(common.take())
+            common.take()
             self.assertNotIn("SKYLIGHT_SETTINGS", os.environ)
             s = common.settings()
             self.assertEqual((s["key"], s["mic"], s["hold"], s["brain"], common.load_key()), (120, "Jack", 2.0, "claude", "secret"))
             self.assertNotIn("secret", (common.HOME / "settings.json").read_text("utf-8"))
             os.environ["SKYLIGHT_SETTINGS"] = json.dumps(given)
-            self.assertFalse(common.take())
+            common.take()
             self.assertEqual((common.load_key(), common.settings()["mic"]), ("", ""))
-            self.assertIsNone(common.take())
+            self.assertNotIn("start", common.read("settings.json"))
+            common.take()  # Without any it leaves them as they are.
+            self.assertEqual(common.settings()["key"], 163)
         finally:
             common.HOME = kept
 
@@ -177,7 +179,58 @@ class Tests(unittest.TestCase):
         for on, state in ((False, {}), (True, {}), (True, {"now": "working", "heard": "x " * 200}), (True, {"now": "ready", "heard": "a", "answer": "b " * 300})):
             card = main.card(on, state)
             self.assertLessEqual(len(card["actions"]), 3)
-            self.assertLessEqual(len(card["lines"]), 2)
+            self.assertLessEqual(len(card.get("lines", [])), 2)
+
+    def test_a_control_is_a_setting(self):
+        """Skylight keeps what is chosen on the card only if a setting has that id and takes that value."""
+        fields = {f["id"]: f for f in common.ABOUT["settings"]}
+        for control in main.card(True, {})["controls"]:
+            field = fields[control["id"]]
+            self.assertEqual((field["type"], field["label"]), (control["type"], control["label"]))
+            self.assertEqual([o["id"] for o in field.get("options", [])], [o["id"] for o in control.get("options", [])])
+            self.assertEqual(control["value"], field["default"])
+
+    def test_a_pause_is_remembered_and_start_respects_it(self):
+        kept, common.HOME = common.HOME, common.Path(tempfile.mkdtemp())
+        did, old = [], (main.background, main.runs, main.not_at_sign_in)
+        main.background, main.runs, main.not_at_sign_in = lambda *a: did.append(a[0]), lambda: False, lambda: did.append("sign in")
+        try:
+            self.assertEqual(main.act("pause")["title"], "Paused")
+            self.assertEqual((main.act("start")["title"], did), ("Paused", ["sign in"]))
+            self.assertIn("Hold", main.act("resume")["title"])
+            self.assertEqual(did, ["sign in", "talk.py"])
+            self.assertFalse(common.paused())
+            main.act("start")
+            self.assertEqual(did.count("talk.py"), 2)
+            self.assertEqual(main.card(False, {})["title"], "Talk stopped")
+        finally:
+            common.HOME, (main.background, main.runs, main.not_at_sign_in) = kept, old
+
+    def test_an_older_one_makes_way(self):
+        kept, common.HOME = common.HOME, common.Path(tempfile.mkdtemp())
+        alive, did, old = [True], [], (main.background, main.runs, main.order)
+        main.background, main.runs, main.order = lambda *a: did.append(a[0]), lambda: alive[0], lambda what: (did.append(what), alive.clear(), alive.append(False))
+        try:
+            common.write("state.json", {"now": "ready"})
+            main.begin()
+            self.assertEqual(did, ["quit", "talk.py"])
+            alive[0] = True
+            common.write("state.json", {"now": "ready", "version": common.VERSION})
+            main.begin()
+            self.assertEqual(did, ["quit", "talk.py"])
+        finally:
+            common.HOME, (main.background, main.runs, main.order) = kept, old
+
+    def test_it_goes_once_it_is_turned_off(self):
+        kept, common.HOME = common.HOME, common.Path(tempfile.mkdtemp()) / "talk"
+        try:
+            self.assertTrue(common.wanted())  # Nothing to read is no reason to go.
+            file = common.HOME.parent / "plugins.json"
+            for text, wanted in ((json.dumps({common.ID: ["python", "main.py"]}), True), ("{", True), ("{}", False)):
+                file.write_text(text)
+                self.assertEqual(common.wanted(), wanted, text)
+        finally:
+            common.HOME = kept
 
     def test_steps_name_no_path(self):
         self.assertEqual(brains.step_name("Read", {"file_path": "C:/Users/me/secret/a.txt"}), "reading a.txt")

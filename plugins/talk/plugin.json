@@ -2,7 +2,7 @@
   "name": "Talk",
   "description": "Hold a key and talk to Claude, Codex or Gemini",
   "author": "PromSereyreaksa",
-  "version": "0.3",
+  "version": "0.4",
   "website": "https://github.com/COPPSARY/skylight-plugins",
   "command": {
     "windows": [
@@ -11,6 +11,7 @@
     ]
   },
   "interval": 15,
+  "start": "start",
   "settings": [
     {
       "group": "Answers",
@@ -195,13 +196,6 @@
       "label": "Keep listening",
       "note": "After an answer, until you say nothing or tap the key",
       "default": true
-    },
-    {
-      "id": "start",
-      "type": "switch",
-      "label": "Turn on when I sign in",
-      "note": "So that the key always works",
-      "default": false
     }
   ]
 }

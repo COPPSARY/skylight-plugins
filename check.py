@@ -257,6 +257,8 @@ def plugin(folder):
         need(isinstance(every, int) and not isinstance(every, bool) and 5 <= every <= 86400, "interval has to be from 5 to 86400")
         if "settings" in own:
             settings(own["settings"])
+        need("start" not in own or isinstance(own["start"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", own["start"]),
+             "start has to be the id of an action, of letters, digits, - and _")
         for one in command.values():
             kinds = STARTERS.get(one[0])
             need(kinds, f"command has to start with one of {', '.join(STARTERS)}")

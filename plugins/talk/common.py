@@ -8,9 +8,11 @@ HERE = Path(__file__).resolve().parent
 HOME = Path(os.environ["APPDATA"]) / "Skylight" / "talk"
 ID = os.environ.get("SKYLIGHT_PLUGIN_ID") or HERE.name
 QUIET = subprocess.CREATE_NO_WINDOW
+ABOUT = json.loads((HERE / "plugin.json").read_text("utf-8"))
+VERSION = ABOUT["version"]
 
 # Keys that do not type anything, by their number in Windows. Those in plugin.json.
-KEYS = {int(o["id"]): o["label"] for f in json.loads((HERE / "plugin.json").read_text("utf-8"))["settings"] if f["id"] == "key" for o in f["options"]}
+KEYS = {int(o["id"]): o["label"] for f in ABOUT["settings"] if f["id"] == "key" for o in f["options"]}
 DEFAULTS = {
     "brain": "claude",       # claude, codex or gemini
     "ears": "auto",          # auto, gemini or windows
@@ -52,13 +54,32 @@ def settings():
     return s
 
 
+def paused():
+    return (HOME / "paused").exists()
+
+
+def pause(on):
+    """Also after a restart, until the user lets it go on."""
+    HOME.mkdir(parents=True, exist_ok=True)
+    (HOME / "paused").touch() if on else (HOME / "paused").unlink(missing_ok=True)
+
+
+def wanted():
+    """Whether Talk is still turned on in Skylight."""
+    try:
+        return ID in json.loads((HOME.parent / "plugins.json").read_text("utf-8"))
+    except (OSError, ValueError):  # Being written, or by another version of Skylight.
+        return True
+
+
 def take():
-    """Keeps what is set in Skylight for the part in the background. Gives whether signing in should start it."""
+    """Keeps what is set in Skylight for the part in the background."""
     # What this starts must not get the key along with the rest.
     new = json.loads(os.environ.pop("SKYLIGHT_SETTINGS", "null"))
     if not new:
-        return None
-    key, start = new.pop("gemini_key", ""), new.pop("start", False)
+        return
+    key = new.pop("gemini_key", "")
+    new.pop("start", None)  # Was a setting once. Now Skylight starts it.
     new["key"] = int(new["key"])
     new["mic"] = "" if new["mic"] == "default" else new["mic"]
     new.pop("folder", None)  # Was a setting once. Now the user just says it.
@@ -66,7 +87,6 @@ def take():
         write("settings.json", new)
     if key != load_key():
         save_key(key)
-    return start
 
 
 def desktop():
