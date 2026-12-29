@@ -54,11 +54,39 @@ public static class Tests {
             s.playing = false; pass(60); Same("it rests when paused", s.Pace, 0); Same("no trouble", g.Lost, false); Recent.All.Clear();
         }
     }
+    static void Songs2() {
+        var asked = new List<string>(); Func<string, string, object, object, Dictionary<string, object>> one = (title, album, id, no) => new Dictionary<string, object> { { "wrapperType", "track" }, { "kind", "song" }, { "trackName", title }, { "artistName", "Olica" }, { "collectionName", album }, { "collectionId", id }, { "artistId", 9 }, { "discNumber", 1 }, { "trackNumber", no }, {
+            "trackCount", 3 } };
+        Func<object[], object> all = r => new Dictionary<string, object> { { "results", r } }; var none = all(new object[0]);
+        Func<string, object> ask = path => { asked.Add(path); return path.Contains("id=7") ? all(new object[] { new Dictionary<string, object> { { "wrapperType", "collection" } }, one("Two", "Sun", 7, 2), one("Smile (feat. Guest)", "Sun", 7, 1), one("Three", "Sun", 7, 3) }) : path.Contains("id=9") ? all(new object[] {
+            one("Alone", "Alone - Single", 8, 1), one("Smile", "Sun", 7, 1), one("Smile (Live)", "Sun Live", 6, 1) }) : path.Contains("id=8") ? all(new object[] { one("Alone", "Alone - Single", 8, 1) }) : path.Contains("Alone") ? all(new object[] { one("Alone", "Alone - Single", 8, 1) }) : path.Contains("Olica") ? all(new object[] {
+            one("Smile", "Best of", 5, 1), one("Smile (feat. Guest)", "Sun - EP", 7, 1) }) : none; };
+        var a = Albums.Look("Smile", "Olica", "Sun (Deluxe)", "KH", ask); Same("the album in its order", a.name + ":" + string.Join("|", a.rows.Select(r => r.no + r.title).ToArray()), "Sun:1Smile (feat. Guest)|2Two|3Three"); Same("it is one", a.real, true);
+        Same("which one plays", Scene.At(a, new Song { title = "Two", by = "Olica" }), 1); Same("with a guest", Scene.At(a, new Song { title = "Smile", by = "Olica" }), 0); Same("not in it", Scene.At(a, new Song { title = "Four", by = "Olica" }), -1);
+        var b = Albums.Look("Alone", "Olica", "Alone", "KH", ask); Same("a song on its own has more by the singer, each once", b.real + string.Join("|", b.rows.Select(r => r.title).ToArray()), "FalseAlone|Smile"); Same("nobody knows it", Albums.Look("x", "Nobody", "", "KH", ask), null); Same("both shops were asked", asked.Any(p => p.Contains("country=KH") && p.Contains("Nobody")), true);
+        Same("an album that only the list of the singer has", Albums.Look("Lost", "Olica", "Rain", "KH", p => p.Contains("entity=album") ? all(new object[] { new Dictionary<string, object> { { "wrapperType", "collection" }, { "collectionName", "Rain" }, { "artistName", "Olica" }, { "collectionId", 7 }, { "trackCount", 3 } } }) : ask(p)).name, "Rain");
+        Albums.Name(a.rows, a.name, (to, what) => { Same("without the guest", what.Contains("feat"), false); return new object[] { new Dictionary<string, object> { { "spotify_track_ids", new object[] { "2dNVHgOx99fv4oSVF9GN1Y" } } }, new Dictionary<string, object> { { "spotify_track_ids", new object[0] } }, new Dictionary<string, object> { { "spotify_track_ids", new object[] {
+            "../bad" } } } }; });
+        Same("links", string.Join("|", a.rows.Select(r => r.id ?? "-").ToArray()), "2dNVHgOx99fv4oSVF9GN1Y|-|-");
+        using (var g = new Gpu(IntPtr.Zero, 1280, 720)) {
+            var s = new Scene(g); double now = 1000; Action<int> pass = n => { for (int i = 0; i < n; i++) { now += 60; s.Draw(now, 0); } }; var long_ = new Album { name = "Long", by = "Olica", real = true }; for (int i = 1; i < 21; i++) long_.rows.Add(new Row { title = "Song " + i, by = "Olica", no = i });
+            s.song = new Song { title = "Song 19", by = "Olica", state = "none", list = long_ }; s.screens = 2; pass(30); Same("from the one that plays on", string.Join("|", s.Lines.Take(3).Select(r => r.title).ToArray()), "Song 19|Song 20|Song 1"); Same("other screen", s.hits.Any(h => h.id == "screen"), true);
+            Same("far ones are not shown", s.hits.Any(h => h.id == "row:12"), false); s.Roll(10); pass(20); Same("until it is rolled", s.hits.Any(h => h.id == "row:12"), true); Same("the one that plays stays", s.hits.Any(h => h.id == "row:0"), true); s.Roll(99); pass(20); Same("the last", s.hits.Any(h => h.id == "row:19"), true);
+            s.song.title = "Song 3"; pass(30); Same("the next song", s.Lines[0].title, "Song 3");
+        }
+    }
+    static void Quick() {
+        // Words that follow each other quickly must not make it jump.
+        using (var g = new Gpu(IntPtr.Zero, 640, 360)) {
+            var s = new Scene(g); var song = new Song { title = "a", by = "b" }; song.Give(new List<Line> { new Line { at = 0, text = "a b c d e f g h i j k l m n o p q r s t" }, new Line { at = 1500, text = "slow" }, new Line { at = 6000, text = "end" } }); s.song = song; s.Draw(1000, 0);
+            double was = s.Spot(-500), most = 0; for (double c = -500; c < 7000; c += 4) { double p = s.Spot(c); most = Math.Max(most, Math.Abs(p - was)); if (p < was - 1e-9) Same("never back", p, was); was = p; } Same("no jumps", most < .12, true);
+        }
+    }
     static void Moving() {
         Same("on in Skylight", App.Moves("a = b\r\nanimations = on\r\n", false), true); Same("off in Skylight", App.Moves("animations = off\n", true), false);
         Same("as in Windows", App.Moves("# windows, on or off.\nanimations = windows\n", false), false); Same("no settings", App.Moves("", true), true);
     }
-    public static int Run() { Songs(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
+    public static int Run() { Songs(); Songs2(); Quick(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
 } }
 '@) -ReferencedAssemblies System, System.Core, System.Drawing, System.Web.Extensions
 [Lyr.Shapes]::Read((Join-Path $PSScriptRoot 'shapes.txt'))

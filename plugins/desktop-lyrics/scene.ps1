@@ -2,7 +2,7 @@
 # Places are for a screen of 1920 by 1080, and grow along with it.
 @'
 namespace Lyr {
-using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.Globalization; using System.Linq; using System.Text.RegularExpressions;
+using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.Globalization; using System.Linq; using System.Threading; using System.Text.RegularExpressions;
 
 public class Look {
     // style: 0 on a ball and flying, 1 plain in white, 2 plain in green.
@@ -13,18 +13,18 @@ public class Hit { public string id, piece; public PointF[] at; }
 public class Scene {
     class Glyph { public Tex sharp, soft; public double x, y, w, h, wide; }
     class Label { public Tex sharp, soft; public double w, h; }
-    class Put { public Word w; public double x, y, size, lean, mid; }
+    class Put { public Word w; public double x, y, size, mid; }
     class Block { public List<Put> all; public double gone; }
 
     readonly Gpu g; readonly double S, ox, oy; readonly Mat flat; public Look look = new Look();
     public Song song; public double clock, volume = .7, mx, my; public bool playing, muted, full, browse, quiet, knob;
     public Dictionary<string, PointF> moved = new Dictionary<string, PointF>();
-    public List<Hit> hits = new List<Hit>(); public string hover = ""; public string time = "", date = ""; public Tex wall;
+    public List<Hit> hits = new List<Hit>(); public string hover = ""; public string time = "", date = ""; public Tex wall; public int screens = 1;
     // How soon it has to be drawn again: 2 at once, 1 every other time, 0 not at all.
     public int Pace;
     double last, sway, thick, tx, ty; Col[] ink = (Col[])Inks.None.Clone(); static readonly Col White = new Col(1, 1, 1), Black = new Col(0, 0, 0);
     readonly Ani desk = new Ani(1), room = new Ani(1), black = new Ani(0), flying = new Ani(0), page = new Ani(0), paged = new Ani(0), bar = new Ani(0, 0), barOn = new Ani(1), say = new Ani(1), sayAt = new Ani(50, 0), there = new Ani(0), wallOn = new Ani(0), light = new Ani(0), pick = new Ani(0);
-    List<Block> blocks = new List<Block>(); Word[] sheet; List<Put> small_ = new List<Put>(), large = new List<Put>(); int shown = -1; Word[] of; RectangleF from = new RectangleF(1000, 360, 430, 400);
+    List<Block> blocks = new List<Block>(); Word[] sheet; List<Put> small_ = new List<Put>(), large = new List<Put>(), smallOld = new List<Put>(), largeOld = new List<Put>(); double turned = -9999; int shown = -1; Word[] of; RectangleF from = new RectangleF(1000, 360, 430, 400);
     readonly double[][] dust = new double[70][];
 
     public Scene(Gpu g) {
@@ -34,6 +34,8 @@ public class Scene {
 
     static double Clamp(double x, double a, double b) { return x < a ? a : x > b ? b : x; }
     static double Ease(double x) { return x <= 0 ? 0 : x >= 1 ? 1 : x < .5 ? 8 * x * x * x * x : 1 - 8 * Math.Pow(1 - x, 4); }
+    // The softest start and end.
+    static double Glide(double x) { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (x * (x * 6 - 15) + 10); }
     static Col Mix(Col a, Col b, double f) { return Col.Mix(a, b, f); }
 
     // --- Pictures that are kept while they are used.
@@ -48,22 +50,38 @@ public class Scene {
         foreach (var old in kept.Where(k => Ani.Now - k.Value.used > 6000).ToList()) { foreach (var t in old.Value.all) g.Drop(t); kept.Remove(old.Key); }
     }
 
+    // Making the letters of a word takes some milliseconds, in which nothing would move. So those that come soon are made on a thread of their own.
+    class Made { public Glyph it; public Raw sharp, soft; }
+    readonly Dictionary<string, Made> ready = new Dictionary<string, Made>(); readonly HashSet<string> asked = new HashSet<string>(); readonly Queue<string[]> todo = new Queue<string[]>(); Thread maker;
+    void Prepare(string set, string t) {
+        var key = set + "|" + t; lock (ready) { if (ready.ContainsKey(key) || !asked.Add(key)) return; todo.Enqueue(new[] { set, t }); Monitor.Pulse(ready); }
+        if (maker == null) { maker = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.BelowNormal }; maker.Start(); }
+    }
+    void Work() {
+        while (true) {
+            string[] one; lock (ready) { while (todo.Count == 0) { if (!Monitor.Wait(ready, 20000) && todo.Count == 0) { maker = null; return; } } one = todo.Dequeue(); }
+            Made made = null; try { made = Make(one[0], one[1], S); } catch (Exception) { } lock (ready) { asked.Remove(one[0] + "|" + one[1]); if (ready.Count > 60) ready.Clear(); if (made != null) ready[one[0] + "|" + one[1]] = made; }
+        }
+    }
+    bool Ready(string key) { lock (ready) return ready.ContainsKey(key); }
     Glyph Letters(string set, string t) {
         return Keep(set + "|" + t, () => {
-            float wide; double between = set == "ball" ? 14 : set == "fly" ? -44 : 0, pad = set == "fly" ? 30 : 110;
-            using (var path = Shapes.Word(set, t, (float)between, out wide)) {
+            Made made; lock (ready) { if (ready.TryGetValue(set + "|" + t, out made)) ready.Remove(set + "|" + t); } if (made == null) made = Make(set, t, S);
+            made.it.sharp = g.Upload(made.sharp, true); if (made.soft != null) made.it.soft = g.Upload(made.soft, true); return made.it;
+        }, m => m.soft == null ? new[] { m.sharp } : new[] { m.sharp, m.soft });
+    }
+    static Made Make(string set, string t, double S) {
+            float wide; double between = set == "ball" ? -6 : set == "fly" ? -24 : set == "white" ? -12 : 0, pad = set == "fly" ? 30 : 110;
+            using (var path = Shapes.Word(set == "plain" ? set : "round", t, (float)between, out wide)) {
                 var b = path.PointCount > 0 ? path.GetBounds() : new RectangleF(0, -500, 10, 10);
                 var made = new Glyph { x = b.X - pad, y = b.Y - pad, w = b.Width + 2 * pad, h = b.Height + 2 * pad, wide = wide };
                 Action<Graphics> draw = to => {
                     to.TranslateTransform((float)-made.x, (float)-made.y); to.FillPath(Brushes.White, path);
-                    if (set == "fly") using (var pen = new Pen(Color.White, 24)) { pen.LineJoin = LineJoin.Round; to.DrawPath(pen, path); }
+                    if (set == "fly") using (var pen = new Pen(Color.White, 8)) { pen.LineJoin = LineJoin.Round; to.DrawPath(pen, path); }
                 };
                 double k = Math.Min((set == "plain" ? .25 : .3) * S, 4000 / made.w);
-                made.sharp = set == "plain" ? g.Soft(made.w, made.h, k, 1, draw) : g.Paint(made.w, made.h, k, true, draw);
-                if (set != "fly") made.soft = g.Soft(made.w, made.h, Math.Min(.06 * S, k), 2, draw);
-                return made;
+                return new Made { it = made, sharp = set == "plain" ? Gpu.Softened(made.w, made.h, k, 1, draw) : Gpu.Painted(made.w, made.h, k, true, draw), soft = set == "fly" ? null : Gpu.Softened(made.w, made.h, Math.Min(.06 * S, k), 2, draw) };
             }
-        }, m => m.soft == null ? new[] { m.sharp } : new[] { m.sharp, m.soft });
     }
 
     const double Pad = 14;
@@ -98,7 +116,8 @@ public class Scene {
         if (s.cover == null) return null;
         return Keep("cover|" + s.coverKey + s.Key, () => g.Paint(224, 232, S * 1.5, false, to => {
             to.InterpolationMode = InterpolationMode.HighQualityBicubic; double k = Math.Max(224.0 / s.cover.Width, 232.0 / s.cover.Height), w = s.cover.Width * k, h = s.cover.Height * k;
-            using (var all = new System.Drawing.Imaging.ImageAttributes()) { all.SetWrapMode(WrapMode.TileFlipXY); to.DrawImage(s.cover, new[] { new PointF((float)(112 - w / 2), (float)(116 - h / 2)), new PointF((float)(112 + w / 2), (float)(116 - h / 2)), new PointF((float)(112 - w / 2), (float)(116 + h / 2)) }, new RectangleF(0, 0, s.cover.Width, s.cover.Height), GraphicsUnit.Pixel, all); }
+            using (var all = new System.Drawing.Imaging.ImageAttributes()) { all.SetWrapMode(WrapMode.TileFlipXY); to.DrawImage(s.cover, new[] { new PointF((float)(112 - w / 2), (float)(116 - h / 2)), new PointF((float)(112 + w / 2), (float)(116 - h / 2)), new PointF((float)(112 - w / 2), (float)(116 + h / 2)) }, new RectangleF(0, 0, s.cover.Width, s.cover.Height), GraphicsUnit.Pixel,
+                all); }
         }), t => new[] { t });
     }
     void Art(Mat m, Song s, double x, double y, double w, double h, double r, double bright, double a) {
@@ -156,14 +175,14 @@ public class Scene {
             g.Alpha = desk[0]; double k = room[0];
             var eye = flat.Move(960, 540, 0).Size(k, k).Move(-960, -540, 0).Mul(Mat.Eye(960, 507.6, 1150));
             var world = eye.Move(960, 540, 0).TurnY(tx * 3.2).TurnX(-ty * 2.2).Move(-960, -540, 0);
-            if (look.clock) Clock(world); if (look.list && Recent.All.Count > 0) Queue(world); if (there[0] > 0 && song != null) { g.Alpha = desk[0] * there[0]; Main(world, now); }
+            if (look.clock) Clock(world); if (look.list) Queue(world); if (there[0] > 0 && song != null) { g.Alpha = desk[0] * there[0]; Main(world, now); }
             g.Alpha = 1;
         }
         if (flying[0] > 0 && song != null) { g.Alpha = flying[0]; Fly(dt); }
         if (page[0] > 0 && song != null) Page();
         g.Alpha = 1; if (barOn[0] > 0 && song != null) Bar();
         g.End(ink[0], ink[1], ink[2], every); Ahead(); Sweep();
-        bool words = playing && song != null && song.words.Any(w => clock > w.at - 130 && clock < w.at + Math.Max(380, w.takes + 280));
+        bool words = playing && song != null && song.words.Any(w => clock > w.at - 270 && clock < w.at + Math.Max(380, w.takes + 380));
         Pace = Ani.Moving || settle || words || playing && full || blocks.Any(b => b.gone > 0) ? 2 : playing ? 1 : 0;
     }
 
@@ -183,24 +202,36 @@ public class Scene {
         Touch("clock", "clock", m, 0, 0, 380, 273);
     }
 
+    // The songs of the album from the one that plays on, or those that were played last.
+    public List<Row> Lines = new List<Row>(); public Row Going; object listed; readonly Ani seen = new Ani(1), roll = new Ani(0); double rolled;
+    public void Roll(int steps) { rolled = Clamp(rolled + steps, 0, Math.Max(0, Lines.Count - 5)); roll.To(380, rolled); }
+    bool Order() {
+        var album = song == null ? null : song.list; Lines.Clear(); if (album == null) { foreach (var s in Recent.All) Lines.Add(s.Row); return song != null && Recent.All.Count > 0 && Recent.All[0] == song; }
+        int at = At(album, song); if (at < 0) Lines.Add(song.Row); for (int i = 0; i < album.rows.Count; i++) Lines.Add(album.rows[(Math.Max(0, at) + i) % album.rows.Count]); return true;
+    }
+    public static int At(Album album, Song s) { int at = album.rows.FindIndex(r => Lyrics.Same(r.title, s.title, s.by)); return at < 0 && album.real && s.no > 0 && s.no <= album.rows.Count && Lyrics.Bare(album.rows[s.no - 1].title).Length == 0 ? s.no - 1 : at; }
     void Queue(Mat world) {
-        bool right = look.place == "left"; var p = Place("queue"); double side = right ? 430 : 0; var all = Recent.All;
-        var m = world.Move(p.X + side, p.Y + 270, 70).TurnY(right ? -42 : 42).Move(-side, -270, 0);
-        Touch("queue", "queue", m, 0, 0, 430, 56);
-        Say(m, "Recently played", 96, 13, 21, true, White, 1, 330, 0, .7); Say(m, "Pick one to hear it again", 96, 38, 16, false, White, .75, 330, 0, .7);
-        for (int i = Math.Min(3, all.Count) - 1; i >= 0; i--) Art(m, all[i], 16 + (2 - i) * 15, (2 - i) * 7, 34, 34, 6, 1, 1);
-        bool on = song != null && all[0] == song; pick.To(900, on ? 1 : 0); double had = g.Alpha;
+        bool on = Order(); if (Lines.Count == 0) return; var album = song == null ? null : song.list; object now = album == null ? (object)Recent.All : album;
+        if (now != listed) { listed = now; foreach (var r in Lines) r.placed = false; seen.Set(0); seen.To(800, 1); rolled = 0; roll.Set(0); }
+        bool right = look.place == "left"; var p = Place("queue"); double side = right ? 430 : 0, had = g.Alpha, shown = had * seen[0];
+        var m = world.Move(p.X + side, p.Y + 270, 70).TurnY(right ? -42 : 42).Move(-side, -270, 0); Touch("queue", "queue", m, 0, 0, 430, 56); g.Alpha = shown;
+        double left = 16; if (album == null) { left = 96; for (int i = Math.Min(3, Recent.All.Count) - 1; i >= 0; i--) Art(m, Recent.All[i], 16 + (2 - i) * 15, (2 - i) * 7, 34, 34, 6, 1, 1); }
+        Say(m, album == null ? "Recently played" : album.name, left, 13, 21, true, White, 1, 426 - left, 0, .7); Say(m, album == null ? "Pick one to hear it again" : album.real ? album.by + "  \u00b7  " + album.rows.Count + " songs" : album.by, left, 38, 16, false, White, .75, 426 - left, 0, .7);
+        pick.To(900, on ? 1 : 0); g.Alpha = had;
         if (pick[0] > 0) {
             var up = m.Move(0, 0, 34); g.Alpha = had * pick[0]; g.Shadow(up, -12, 82, 470, 80, 17, 40, .6);
-            g.Plate(up, -12, 60, 470, 80, 17, Mix(Col.Hex(0xa7a3a0), ink[0], .34), .92, Mix(Col.Hex(0x6f6c70), ink[0], .22), .88, 1, 1); g.Alpha = had;
+            g.Plate(up, -12, 60, 470, 80, 17, Mix(Col.Hex(0xa7a3a0), ink[0], .34), .92, Mix(Col.Hex(0x6f6c70), ink[0], .22), .88, 1, 1);
         }
-        for (int i = all.Count - 1; i >= 0; i--) {
-            var s = all[i]; bool top = on && i == 0; double y = top ? 69 : (on ? 88 : 22) + i * 66, a = i < 4 ? 1 : 1.25 - i * .13; if (!s.placed) { s.row.Set(y, 0); s.placed = true; }
-            s.row.To(900, y, a); y = s.row[0]; a = s.row[1]; var row = m.Move(0, 0, top ? 36 : 0); string id = "row:" + i;
-            if (hover == id) g.Plate(row, 0, y, 430, 62, 14, White, .1 * a);
-            Art(row, s, 18, y + 7, 48, 48, 7, 1, a); Say(row, s.title, 84, y + 19, 20, true, White, a, 330, 0, top ? 0 : .7); Say(row, s.by, 84, y + 43, 16, false, White, .75 * a, 330, 0, top ? 0 : .7);
-            Touch(id, "queue", row, 0, y, 430, 62);
+        g.Alpha = shown; double first = on ? 154 : 22;
+        for (int i = Lines.Count - 1; i >= 0; i--) {
+            var s = Lines[i]; bool top = on && i == 0; double y = top ? 69 : first + (i - (on ? 1 : 0)) * 66; if (!s.placed) { s.at.Set(y); s.placed = true; } s.at.To(900, y);
+            // They fade out towards the end, and where they roll below the one that plays.
+            y = s.at[0]; if (!top) y -= roll[0] * 66; double a = top ? 1 : Clamp(1 + (y - first) / 50, 0, 1) * (1 - Clamp((y - 280) / 260, 0, 1)); if (a < .02) continue;
+            var row = m.Move(0, 0, top ? 36 : 0); string id = "row:" + i; if (hover == id || s == Going) g.Plate(row, 0, y, 430, 62, 14, White, (s == Going ? .2 : .1) * a);
+            var cover = top ? song : s.song; if (cover != null) Art(row, cover, 18, y + 7, 48, 48, 7, 1, a); else Say(row, s.no.ToString(), 42, y + 31, 18, true, White, .6 * a, 60, 1, .7);
+            Say(row, s.title, 84, y + 19, 20, true, White, a, 330, 0, top ? 0 : .7); Say(row, s.by, 84, y + 43, 16, false, White, .75 * a, 330, 0, top ? 0 : .7); if (a > .3) Touch(id, "queue", row, 0, y, 430, 62);
         }
+        g.Alpha = had;
     }
 
     void Main(Mat world, double now) {
@@ -220,16 +251,17 @@ public class Scene {
         double z = sayAt[0], turned = sayAt[1], had = g.Alpha; g.Alpha = had * say[0];
         if (say[0] > 0) {
             if (look.style == 0) { var b = m.Move(924, 186, z).TurnY(-30 - 30 * turned).Move(-640, -220, 0); Ball(b, now); if (!browse) Touch("say", "main", b, 70, 40, 500, 360); }
-            else { var b = m.Move(826, 160, z).TurnY(-24 - 36 * turned).Move(-430, -200, 0); Plain(b, small_); from = Box(b); if (!browse) Touch("say", "main", b, 0, 0, 430, 400); }
+            else { var b = m.Move(826, 160, z).TurnY(-24 - 36 * turned).Move(-430, -200, 0); Plain(b, small_, smallOld); from = Box(b); if (!browse) Touch("say", "main", b, 0, 0, 430, 400); }
         }
         g.Alpha = had;
-        string[] ids = { "style", "browse", "open" };
-        for (int i = 0; i < 3; i++) {
-            var r = m.Move(846 + i * 54, 350, 20); g.Glass(r, 0, 0, 44, 44, 22, hover == ids[i] ? Mix(Glass(), White, .2) : Glass(), 1, 1 - look.dark);
-            if (i == 0) Say(r, "Aa", 22, 21, 17, true, White, 1, 44, 1, 0);
+        string[] ids = screens > 1 ? new[] { "screen", "style", "browse", "open" } : new[] { "style", "browse", "open" };
+        for (int k = 0; k < ids.Length; k++) {
+            int i = k + 3 - ids.Length; var r = m.Move(846 + i * 54, 350, 20); g.Glass(r, 0, 0, 44, 44, 22, hover == ids[k] ? Mix(Glass(), White, .2) : Glass(), 1, 1 - look.dark);
+            if (i < 0) Icon(r, "screen", new[] { "M4 5L20 5L20 16L4 16Z", "M9 20L15 20", "M8.500 10.500L15 10.500", "M12.500 8L15 10.500L12.500 13" }, 24, 11, 11, 22, 1);
+            else if (i == 0) Say(r, "Aa", 22, 21, 17, true, White, 1, 44, 1, 0);
             else if (i == 1) Icon(r, "covers", new[] { "M7 6Q7 4 9 4L15 4Q17 4 17 6L17 18Q17 20 15 20L9 20Q7 20 7 18Z", "M3 7L3 17", "M21 7L21 17" }, 24, 11, 11, 22, 1);
             else Icon(r, "open", new[] { "M14 4L20 4L20 10", "M10 20L4 20L4 14", "M20 4L13 11", "M4 20L11 13" }, 24, 11, 11, 22, 1);
-            Touch(ids[i], "main", r, 0, 0, 44, 44);
+            Touch(ids[k], "main", r, 0, 0, 44, 44);
         }
     }
     Col Glass() { return Mix(Col.Hex(0x2b2a30), ink[0], .16); }
@@ -263,14 +295,16 @@ public class Scene {
     public double Along(string id, double x) { var p = Place("bar"); double left = p.X + bar[0] + ox + (id == "rail" ? 252 : 842); return Clamp((x / S - left) / (id == "rail" ? 514 : 124), 0, 1); }
 
     // --- The words of now.
+    // A line leaves while the first word of the next one comes, so that they never lie over each other.
+    const double Away = 460, Early = 380;
     void Speak(double now) {
-        if (song == null || song.words != of) { of = song == null ? null : song.words; shown = -1; sheet = null; foreach (var b in blocks) if (b.gone == 0) b.gone = now; small_.Clear(); large.Clear(); if (of == null) return; }
-        blocks.RemoveAll(b => b.gone > 0 && now - b.gone > 420); int line = song.LineAt(clock);
+        if (song == null || song.words != of) { of = song == null ? null : song.words; shown = -1; sheet = null; foreach (var b in blocks) if (b.gone == 0) b.gone = now; small_ = new List<Put>(); large = new List<Put>(); smallOld = new List<Put>(); largeOld = new List<Put>(); if (of == null) return; }
+        blocks.RemoveAll(b => b.gone > 0 && now - b.gone > Away); int line = song.LineAt(clock + Early);
         if (line != shown) { shown = line; foreach (var b in blocks) if (b.gone == 0) b.gone = now; var mine = of.Where(w => w.line == line).ToArray(); if (mine.Length > 0 && look.style == 0) blocks.Add(new Block { all = Rows(mine) }); }
-        if (look.style > 0 || page[0] > 0 || full) { var ws = Sheet(clock); if (sheet == null || ws.Length > 0 && (sheet.Length == 0 || ws[0] != sheet[0])) { sheet = ws; small_ = Wide(ws, 430, 400, 4); large = Wide(ws, 1920, 1080, 44); } }
+        if (look.style > 0 || page[0] > 0 || full) { var ws = Sheet(clock); if (sheet == null || ws.Length > 0 && (sheet.Length == 0 || ws[0] != sheet[0])) { if (sheet != null) { smallOld = small_; largeOld = large; turned = now; } sheet = ws; small_ = Wide(ws, 430, 400, 4); large = Wide(ws, 1920, 1080, 44); } }
     }
-    public void Restyle() { shown = -1; sheet = null; blocks.Clear(); }
-    Word[] Sheet(double at) { if (of.Length == 0) return of; int n = 0; foreach (var w in of) if (w.at <= at + 90) n = w.order; else break; return of.Where(w => w.order / 2 == n / 2).ToArray(); }
+    public void Restyle() { shown = -1; sheet = null; blocks.Clear(); smallOld = new List<Put>(); largeOld = new List<Put>(); }
+    Word[] Sheet(double at) { if (of.Length == 0) return of; int n = 0; foreach (var w in of) if (w.at <= at + 280) n = w.order; else break; return of.Where(w => w.order / 2 == n / 2).ToArray(); }
     static bool Backwards(IEnumerable<Word> ws) { return ws.Any(w => w.t.Any(c => c >= 0x0590 && c <= 0x08FF)); }
 
     // Breaks the line into rows, each as wide as the ball is there. Sizes are in ball units: the ball is 2 across.
@@ -287,24 +321,24 @@ public class Scene {
         var size = len.Select((L, i) => { double v = n > 1 ? (i / (n - 1.0) * 2 - 1) * .7 : 0; return Math.Min(n < 3 ? .66 : .54, 1.62 * Math.Sqrt(1 - v * v * .3) / L * 1000); }).ToArray();
         double k = Math.Min(1, 1.72 / (size.Sum() * .93)), y = -size.Sum() * .93 * k / 2; var all = new List<Put>(); bool back = Backwards(ws);
         for (int i = 0; i < n; i++) {
-            double s = size[i] * k / 1000, high = size[i] * k * .93, x = -len[i] * s / 2 - (i % 2 == 1 ? 0 : 62 * s), foot = y + high * .8; int e = i + 1 < n ? cut[i + 1] : M;
-            for (int q = cut[i]; q < e; q++) { int j = back ? cut[i] + e - 1 - q : q; if (q > cut[i]) x += gap(back ? j + 1 : j) * s; all.Add(new Put { w = ws[j], x = x, y = foot, size = s, lean = i % 2 == 0 ? .2 : 0, mid = x + gs[j].wide * s / 2 }); x += gs[j].wide * s; }
+            double s = size[i] * k / 1000, high = size[i] * k * .93, x = -len[i] * s / 2, foot = y + high * .8; int e = i + 1 < n ? cut[i + 1] : M;
+            for (int q = cut[i]; q < e; q++) { int j = back ? cut[i] + e - 1 - q : q; if (q > cut[i]) x += gap(back ? j + 1 : j) * s; all.Add(new Put { w = ws[j], x = x, y = foot, size = s, mid = x + gs[j].wide * s / 2 }); x += gs[j].wide * s; }
             y += high;
         }
         return all;
     }
     static PointF OnBall(double x, double y, double spin, double nod) {
-        double lo = x * .98 + spin, la = y * 1.02 + nod, c = Math.Cos(la), q = 1 / (2.45 - c * Math.Cos(lo)); return new PointF((float)(320 + c * Math.Sin(lo) * q * 565), (float)(220 + Math.Sin(la) * q * 372));
+        double lo = x * .74 + spin, la = y * .76 + nod, c = Math.Cos(la), q = 1 / (2.45 - c * Math.Cos(lo)); return new PointF((float)(320 + c * Math.Sin(lo) * q * 635), (float)(220 + Math.Sin(la) * q * 412));
     }
     void Ball(Mat m, double now) {
         double spin = Math.Sin(sway / 2600) * .13, nod = Math.Sin(sway / 3700 + 1) * .09;
         for (int turn = 0; turn < 2; turn++) foreach (var b in blocks) {
-            double gone = b.gone > 0 ? Ease((now - b.gone) / 420) : 0;
+            double gone = b.gone > 0 ? Glide((now - b.gone) / Away) : 0;
             foreach (var o in b.all) {
-                double e = 1 - Math.Pow(1 - Clamp((clock - o.w.at + 110) / 360, 0, 1), 3), a = (b.gone > 0 ? 1 : e) * (1 - gone); if (a < .01) continue;
-                double live = b.gone > 0 ? 0 : Clamp(1 - (clock - o.w.at - o.w.takes + 60) / 260, 0, 1), z = (.55 + .45 * e) * (1 - .25 * gone); var t = o; var l = Letters("ball", o.w.t);
+                double e = Glide((clock - o.w.at + 260) / 560), a = e * (1 - gone) * (1 - gone); if (a < .01) continue;
+                double live = (1 - gone) * (1 - Glide((clock - o.w.at - o.w.takes + 120) / 460)), z = .82 + .18 * e, roll = (1 - e) * .3 - gone * .42; var t = o; var l = Letters("ball", o.w.t);
                 g.Bent(turn == 0 ? m.Move(0, 6, 0) : m, turn == 0 ? l.soft : l.sharp, (int)Clamp(l.w * o.size * 22, 3, 22), b.all.Count > 14 ? 3 : 5, (u, v) => {
-                    double ex = l.x + u * l.w, ey = l.y + v * l.h, x = t.x + (ex - ey * t.lean) * t.size, y = ey * t.size; x = t.mid + (x - t.mid) * z; y = t.y + y * z + gone * .12; return OnBall(x, y, spin, nod);
+                    double ex = l.x + u * l.w, ey = l.y + v * l.h, x = t.x + ex * t.size, y = ey * t.size; x = t.mid + (x - t.mid) * z; y = t.y + y * z + roll; return OnBall(x, y, spin, nod);
                 }, turn == 0 ? Black : Mix(ink[0], White, live * .93), turn == 0 ? a * .6 : a);
             }
         }
@@ -313,8 +347,8 @@ public class Scene {
     // The plain style: as few rows as fit, so that the letters are as big as they can be, and every row pulled out to both edges.
     static string Small(string t) { return Regex.Replace(t.ToLowerInvariant(), "[^\\p{L}\\p{M}\\p{N}'\u2019]", ""); }
     List<Put> Wide(Word[] ws, double W, double H, double pad) {
-        var t = ws.Select(w => new { w, s = Small(w.t) }).Where(x => x.s.Length > 0).ToArray(); var all = new List<Put>(); int M = t.Length; if (M == 0) return all;
-        var gs = t.Select(x => Letters("plain", x.s)).ToArray(); var L = gs.Select(x => x.wide / 1000 * .8).ToArray(); double gap = .24, w_ = W - 2 * pad, h = H - 2 * pad, size = 0; List<int> cuts = null;
+        var t = ws.Select(w => new { w, s = Clean(w.t) }).Where(x => x.s.Length > 0).ToArray(); var all = new List<Put>(); int M = t.Length; if (M == 0) return all;
+        var gs = t.Select(x => Letters(Flat, x.s)).ToArray(); var L = gs.Select(x => x.wide / 1000 * Narrow).ToArray(); double gap = .24, w_ = W - 2 * pad, h = H - 2 * pad, size = 0; List<int> cuts = null;
         for (int n = 1; n <= Math.Min(M, 9); n++) {
             var cost = new double[n + 1, M + 1]; var back = new int[n + 1, M + 1]; for (int i = 0; i <= n; i++) for (int j = 0; j <= M; j++) cost[i, j] = double.MaxValue; cost[0, 0] = 0;
             for (int k = 1; k <= n; k++) for (int e = k; e <= M; e++) { double sum = -gap; for (int b = e - 1; b >= k - 1; b--) { sum += L[b] + gap; double c = Math.Max(cost[k - 1, b], sum + (e - b == 1 ? .8 : 0)); if (c < cost[k, e]) { cost[k, e] = c; back[k, e] = b; } } }
@@ -322,33 +356,40 @@ public class Scene {
             double wide = 0; for (int k = 0; k < n; k++) { double sum = -gap; for (int j = mine[k]; j < mine[k + 1]; j++) sum += L[j] + gap; wide = Math.Max(wide, sum); }
             double fits = Math.Min(h / n * 1.04, w_ / wide); if (cuts == null || fits > size) { size = fits; cuts = mine; }
         }
-        int rows = cuts.Count - 1; double step = rows > 1 ? (h - size * .98) / (rows - 1) : 0; bool rtl = Backwards(ws);
+        int rows = cuts.Count - 1; bool rtl = Backwards(ws), even = look.style != 2; if (even) size = Math.Min(size, h * .42); double step = even ? size * 1.04 : rows > 1 ? (h - size * .98) / (rows - 1) : 0, top = even ? Math.Max(0, (h - size * .98 - step * (rows - 1)) / 2) : 0;
         for (int i = 0; i < rows; i++) {
-            int a = cuts[i], b = cuts[i + 1]; double x = pad, sum = 0; for (int j = a; j < b; j++) sum += L[j]; double free = (w_ - sum * size) / Math.Max(1, b - a - 1);
-            for (int q = a; q < b; q++) { int j = rtl ? a + b - 1 - q : q; all.Add(new Put { w = t[j].w, x = x, y = pad + i * step + size * .8065, size = size / 1000 }); x += L[j] * size + free; }
+            int a = cuts[i], b = cuts[i + 1]; double x = pad, sum = 0; for (int j = a; j < b; j++) sum += L[j]; double free = even ? gap * size : (w_ - sum * size) / Math.Max(1, b - a - 1); if (even && rtl) x += w_ - sum * size - free * (b - a - 1);
+            for (int q = a; q < b; q++) { int j = rtl ? a + b - 1 - q : q; all.Add(new Put { w = t[j].w, x = x, y = pad + top + i * step + size * .8065, size = size / 1000 }); x += L[j] * size + free; }
         }
         return all;
     }
-    void Plain(Mat m, List<Put> all) {
-        var c = Style == 2 ? Col.Hex(0x8ace00) : White;
+    // White is in the letters of the ball, green narrow and a little blurred.
+    string Flat { get { return look.style == 2 ? "plain" : "white"; } }
+    double Narrow { get { return look.style == 2 ? .8 : 1; } }
+    string Clean(string t) { return look.style == 2 ? Small(t) : t.Trim(); }
+    void Plain(Mat m, List<Put> all, double fade) {
+        var c = Style == 2 ? Col.Hex(0x8ace00) : White; if (fade <= 0) return;
         for (int turn = 0; turn < 2; turn++) foreach (var o in all) {
-            if (clock < o.w.at - 90) continue; var l = Letters("plain", Small(o.w.t)); double s = o.size, down = turn == 0 ? 20 * s : 0;
-            g.Letters(m, turn == 0 ? l.soft : l.sharp, o.x + l.x * s * .8, o.y + l.y * s + down, l.w * s * .8, l.h * s, turn == 0 ? Black : c, turn == 0 ? .55 : 1, 0);
+            double e = Glide((clock - o.w.at + 200) / 340); if (e <= 0) continue; var l = Letters(Flat, Clean(o.w.t)); double s = o.size, down = (turn == 0 ? 20 * s : 0) + (1 - e) * 90 * s;
+            g.Letters(m, turn == 0 ? l.soft : l.sharp, o.x + l.x * s * Narrow, o.y + l.y * s + down, l.w * s * Narrow, l.h * s, turn == 0 ? Black : c, (turn == 0 ? .55 : 1) * e * fade, 0);
         }
     }
+    // The words before fade out below those of now.
+    void Plain(Mat m, List<Put> all, List<Put> old) { if (old.Count > 0) Plain(m, old, 1 - Glide((last - turned) / 300)); Plain(m, all, 1); }
     void Page() {
         double k = paged[0], w = from.Width / 1920, h = from.Height / 1080; g.Alpha = page[0];
-        Plain(flat.Move(from.X * (1 - k), from.Y * (1 - k), 0).Size(w + (1 - w) * k, h + (1 - h) * k), large); g.Alpha = 1;
+        Plain(flat.Move(from.X * (1 - k), from.Y * (1 - k), 0).Size(w + (1 - w) * k, h + (1 - h) * k), large, largeOld); g.Alpha = 1;
     }
 
     // --- The whole screen: words stand one behind another, and the camera flies past them.
     const double Apart = 2.1;
     int WordAt(double c) { int lo = 0, hi = of.Length - 1; while (lo < hi) { int mid = (lo + hi + 1) / 2; if (of[mid].at <= c) lo = mid; else hi = mid - 1; } return lo; }
-    double Spot(double c) {
-        int k = WordAt(c); double p = k - 1; for (int j = k; j < k + 2 && j < of.Length; j++) p += Ease((c - of[j].at) / Clamp(of[j].takes * 1.3, 300, 640) + .6);
-        return p * .9 + .1 * (k + Clamp((c - of[k].at) / of[k].takes, 0, 1));
+    public double Spot(double c) {
+        // Several quick words may be on their way at once.
+        int k = WordAt(c), first = Math.Max(0, k - 4); double p = first - 1; for (int j = first; j < k + 5 && j < of.Length; j++) p += Glide((c - of[j].at) / Clamp(of[j].takes * 1.7, 420, 900) + .55);
+        return p * .82 + .18 * (k + Clamp((c - of[k].at) / of[k].takes, 0, 1));
     }
-    double Side(double q) { int i = (int)Clamp(Math.Floor(q), 0, of.Length - 1), j = Math.Min(i + 1, of.Length - 1); return .72 * (of[i].x + (of[j].x - of[i].x) * Ease(q - i)); }
+    double Side(double q) { int i = (int)Clamp(Math.Floor(q), 0, of.Length - 1), j = Math.Min(i + 1, of.Length - 1); return .72 * (of[i].x + (of[j].x - of[i].x) * Glide(q - i)); }
     static string Bare(string t) { return Regex.Replace(t, "[,.]$", ""); }
     void Fly(double dt) {
         if (of == null || of.Length == 0) return; double p = Spot(clock), was = Spot(clock - 55), go = p - was, vx = 960, vy = 296 + Math.Sin(sway / 2900) * 8; int i0 = (int)Clamp(Math.Floor(p), 0, of.Length - 1); if (!playing || Ani.Calm) { was = p; go = 0; }
@@ -370,12 +411,12 @@ public class Scene {
         g.Add = false;
     }
 
-    // Letters take some milliseconds to make, so those that come soon are made ahead, one in each drawing.
+    // The words that come soon are asked for, and handed to the graphics chip one in each drawing.
     void Ahead() {
-        if (of == null || of.Length == 0) return; int now = WordAt(clock); string set = full && Style == 0 ? "fly" : look.style == 0 ? "ball" : "plain"; int most = set == "fly" ? 9 : 26;
+        if (of == null || of.Length == 0) return; int now = WordAt(clock); string set = full && Style == 0 ? "fly" : look.style == 0 ? "ball" : Flat; int most = set == "fly" ? 9 : 26;
         for (int i = Math.Max(0, now - 1); i < Math.Min(of.Length, now + most); i++) {
-            var t = set == "fly" ? Bare(of[i].t) : set == "ball" ? of[i].t : Small(of[i].t); if (t.Length == 0) continue;
-            bool had = kept.ContainsKey(set + "|" + t); if (had || playing || full) Letters(set, t); if (!had) return;
+            var t = set == "fly" ? Bare(of[i].t) : set == "ball" ? of[i].t : Clean(of[i].t); if (t.Length == 0) continue;
+            bool had = kept.ContainsKey(set + "|" + t); if (had || Ready(set + "|" + t)) { Letters(set, t); if (!had) return; } else if (playing || full) Prepare(set, t);
         }
     }
 }

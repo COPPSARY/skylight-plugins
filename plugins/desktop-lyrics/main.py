@@ -42,31 +42,55 @@ def write(name, text):
             time.sleep(0.02)
 
 
-def at_sign_in(on):
-    line = f'"{Path(sys.executable).with_name("pythonw.exe")}" "{HERE / "main.py"}" --start'
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
-        try:
-            now = winreg.QueryValueEx(k, NAME)[0]
-        except FileNotFoundError:
-            now = None
-        if on and now != line:
-            winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, line)
-        elif not on and now:
+def forget_sign_in():
+    """Version 0.1 started itself at sign-in. Now Skylight does that."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
             winreg.DeleteValue(k, NAME)
+    except OSError:
+        pass
+
+
+def ended(most=3):
+    """Whether it is gone, after waiting for that a little."""
+    until = time.monotonic() + most
+    while runs():
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def act(what):
     """Does what a button asks, and gives the card for it if that is known already."""
-    # The card has the one, the settings the other, where a switch is called start.
-    if what in ("start", "show"):
+    # The card has the one, the settings the other. Skylight itself asks for wake when it starts, or when the plugin is turned on.
+    hidden = HOME / "off"
+    if what == "wake" and hidden.exists():
+        return card(False, {}, "")
+    if what in ("start", "show", "wake"):
+        hidden.unlink(missing_ok=True)
         (HOME / "error.txt").unlink(missing_ok=True)
+        # One that was just told to end is on its way out.
+        if (HOME / "order").exists() and read_order() == "quit":
+            ended()
         (HOME / "order").unlink(missing_ok=True)
         if not runs():
             background()
         return card(True, {}, "")
+    if what == "quit":
+        hidden.touch()
     if what in ("open", "reset", "quit") and runs():
         write("order", what)
-    return card(False, {}, "") if what == "quit" else None
+    if what == "quit":
+        ended()
+        return card(False, {}, "")
+
+
+def read_order():
+    try:
+        return (HOME / "order").read_text("utf-8").strip()
+    except OSError:
+        return ""
 
 
 def card(on, song, trouble):
@@ -85,16 +109,15 @@ def card(on, song, trouble):
 if __name__ == "__main__":
     HOME.mkdir(parents=True, exist_ok=True)
     if "--start" in sys.argv:
-        background()
-        sys.exit()
+        sys.exit(forget_sign_in())
     settings = json.loads(os.environ.get("SKYLIGHT_SETTINGS") or "null")
-    if settings:
-        at_sign_in(settings.pop("start", False))
-        if settings != read("settings.json"):
-            write("settings.json", json.dumps(settings))
+    if settings and settings != read("settings.json"):
+        write("settings.json", json.dumps(settings))
     # The part on the desktop goes by this to know that the plugin is still turned on.
     (HOME / "alive").touch()
     wanted = os.environ.get("SKYLIGHT_ACTION")
+    if wanted == "wake":
+        forget_sign_in()
     shown = act(wanted) if wanted else card(runs(), read("now.json"), (HOME / "error.txt").exists())
     if shown:
         print(json.dumps(shown))

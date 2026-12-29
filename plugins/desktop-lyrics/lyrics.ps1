@@ -47,6 +47,7 @@ try {
                     '^play$' { $null = $it.TryTogglePlayPauseAsync() }
                     '^next$' { $null = $it.TrySkipNextAsync() }
                     '^prev$' { $null = $it.TrySkipPreviousAsync() }
+                    '^resume$' { $null = $it.TryPlayAsync() }
                     '^seek (.+)$' { $null = $it.TryChangePlaybackPositionAsync([long]([double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) * 1e7)) }
                 }
                 if ($order) { Start-Sleep -Milliseconds 250 }
@@ -60,16 +61,14 @@ try {
                 $how = $it.GetPlaybackInfo(); $line = $it.GetTimelineProperties(); $plays = "$($how.PlaybackStatus)" -eq 'Playing'
                 $at = $line.Position.TotalSeconds; $age = ([DateTimeOffset]::UtcNow - $line.LastUpdatedTime).TotalSeconds
                 if ($plays -and $age -gt 0 -and $age -lt 86400) { $speed = $how.PlaybackRate; if (-not $speed) { $speed = 1 }; $at += $age * $speed }
-                [Lyr.App]::Put($about.Title, $about.Artist, $chosen, $art, $line.EndTime.TotalSeconds, $at, $plays)
+                [Lyr.App]::Put($about.Title, $about.Artist, $chosen, $about.AlbumTitle, $about.TrackNumber, $art, $line.EndTime.TotalSeconds, $at, $plays, ($how.IsShuffleActive -eq $true))
             } catch { $manager = $null; $script:trouble = "$_ $($_.InvocationInfo.PositionMessage)"; [IO.File]::WriteAllText("$env:APPDATA\Skylight\desktop-lyrics\media-error.txt", $trouble); Start-Sleep -Milliseconds 800 }
         }
     })
     $null = $media.BeginInvoke()
     [Lyr.App]::Run($folder, $Try)
-    # The plugin was turned off in Skylight, so signing in should not start it either.
-    if ([Lyr.App]::Off) { Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'SkylightDesktopLyrics' -ErrorAction SilentlyContinue }
 } catch {
     [IO.File]::WriteAllText((Join-Path $folder 'error.txt'), "$(Get-Date)`r`n$_`r`n$($_.ScriptStackTrace)")
 } finally { $mutex.ReleaseMutex() }
-# The thread that asks for the song may still wait for an answer.
-[Environment]::Exit(0)
+# At once: other threads may still wait for an answer, for seconds.
+[Diagnostics.Process]::GetCurrentProcess().Kill()
