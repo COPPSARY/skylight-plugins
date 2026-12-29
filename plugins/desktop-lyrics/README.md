@@ -9,8 +9,8 @@ The words of the song that plays, on your desktop like a wallpaper. Click them, 
 ## Start
 
 1. Turn Desktop lyrics on in Skylight under **Settings > Plugins**.
-2. Press **Turn on** on its card.
-3. Play a song, and look at your desktop.
+2. Click it there, then click **Show the lyrics on the desktop**. **Turn on** on its card in the island does the same.
+3. Play a song, and look at your desktop. The lyrics are behind your windows.
 
 | On the desktop | |
 |---|---|

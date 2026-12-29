@@ -13,6 +13,17 @@
   "interval": 15,
   "settings": [
     {
+      "id": "show",
+      "type": "button",
+      "label": "Show the lyrics on the desktop",
+      "note": "They are behind your windows, like a wallpaper"
+    },
+    {
+      "id": "quit",
+      "type": "button",
+      "label": "Hide the lyrics"
+    },
+    {
       "id": "style",
       "type": "choice",
       "label": "Lyrics style",

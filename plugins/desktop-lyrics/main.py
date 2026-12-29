@@ -57,7 +57,8 @@ def at_sign_in(on):
 
 def act(what):
     """Does what a button asks, and gives the card for it if that is known already."""
-    if what == "start":
+    # The card has the one, the settings the other, where a switch is called start.
+    if what in ("start", "show"):
         (HOME / "error.txt").unlink(missing_ok=True)
         (HOME / "order").unlink(missing_ok=True)
         if not runs():

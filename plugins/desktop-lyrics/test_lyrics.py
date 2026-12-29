@@ -42,6 +42,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(main.act("start")["text"], "On your desktop")
         main.background.assert_called_once_with()
         self.assertEqual(list(self.home.iterdir()), [])
+        main.act("show")  # The button in the settings.
+        self.assertEqual(main.background.call_count, 2)
+        main.runs.return_value = True
+        main.act("show")
+        self.assertEqual(main.background.call_count, 2)
 
     def test_orders_reach_it_only_while_it_runs(self):
         self.on(False)
