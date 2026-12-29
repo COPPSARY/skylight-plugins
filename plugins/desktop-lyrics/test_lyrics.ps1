@@ -92,6 +92,25 @@ public static class Tests {
         p = Pane.Skylight("theme = solid\ntheme_colour = #ff0000\ntheme_cover = 100\n"); Same("a plain one is glass here", p.cover + " " + p.tint.Value.r, "34 1"); Same("no settings", Pane.Skylight("").Same(new Pane()), true);
         Same("each kind is another", Pane.Of("clear").Same(Pane.Of("frosted")), false);
     }
+    static string Asked(Row r) { string all = ""; Albums.Name(new List<Row> { r }, "", (to, what) => { all = System.Text.RegularExpressions.Regex.Match(what, "track_name\":\"([^\"]*)").Groups[1].Value + "|"; return null; }); return all; }
+    static void Searches() {
+        Func<string, string, string, object> one = (title, by, album) => new Dictionary<string, object> { { "kind", "song" }, { "wrapperType", "track" }, { "trackName", title }, { "artistName", by }, { "collectionName", album }, { "artworkUrl100", "https://a.mzstatic.com/1.jpg" } };
+        var asked = new List<string>(); var rows = Search.Look("a & b", "KH", path => { asked.Add(path); return new Dictionary<string, object> { { "results", path.Contains("country=KH") ? new object[0] : new[] { one("Smile", "Olica", "Sun - Single"), one("smile", "Olica", "Best of"), one("Smile", "Guest", "Rain") } } }; });
+        Same("each once, by any singer", string.Join("|", rows.Select(r => r.title + " " + r.by + " " + r.album).ToArray()), "Smile Olica Sun|Smile Guest Rain"); Same("in this country first", asked.Count + " " + asked[1].Contains("country=US&term=a%20%26%20b"), "2 True");
+        int turn = 0; Search.Link(rows, (to, what) => { turn++; int n = turn == 1 ? 2 : 1; Same("which album", what.Contains(turn == 1 ? "\"Sun\"" : "release_name\":\"\""), true); var all = new object[n]; for (int i = 0; i < n; i++) all[i] = new Dictionary<string, object> { { "spotify_track_ids", turn == 1 && i == 0 ? new object[] { "2dNVHgOx99fv4oSVF9GN1Y" } : new object[0] } }; return all; });
+        Same("a remix is asked for as one", Asked(new Row { title = "Smile (Remix) [feat. A]", by = "Olica", art = new Song() }) + Asked(new Row { title = "Smile (feat. A)", by = "Olica", art = new Song() }), "Smile (Remix) [feat. A]|Smile|");
+        Same("links", turn + " " + rows[0].id + " " + rows[0].none + " " + rows[1].none, "2 2dNVHgOx99fv4oSVF9GN1Y False True"); Same("another singer", Lyrics.Sung("Olica & Guest", "guest") + " " + Lyrics.Sung("Olica", "Somebody"), "True False");
+        using (var g = new Gpu(IntPtr.Zero, 1280, 720)) {
+            var s = new Scene(g); double now = 1000; Action<int> pass = n => { for (int i = 0; i < n; i++) { now += 16; s.Draw(now, 0); } }; var list = new Album { name = "Long", by = "Olica", real = true }; for (int i = 1; i < 21; i++) list.rows.Add(new Row { title = "Song " + i, by = "Olica", no = i });
+            s.song = new Song { title = "Song 1", by = "Olica", state = "none", list = list }; pass(90); Func<string, float> top = id => { var h = s.hits.LastOrDefault(x => x.id == id); return h == null ? -1 : h.at.Min(q => q.Y); };
+            Same("the icon can be clicked", s.Under(s.hits.Last(h => h.id == "search").at.Average(q => q.X), s.hits.Last(h => h.id == "search").at.Average(q => q.Y)).id, "search");
+            // The end gives a little, comes back, and never swings.
+            s.Roll(99); pass(150); float rest = top("row:19"), least = rest; s.Roll(3); for (int i = 0; i < 20; i++) { pass(1); least = Math.Min(least, top("row:19")); } pass(150); Same("the end gives", rest - least > 4 && rest - least < 40, true); Same("and comes back", Math.Abs(top("row:19") - rest) < .1, true);
+            s.Roll(-4); float was = top("row:19"); bool back = false; for (int i = 0; i < 60; i++) { pass(1); float y = top("row:19"); if (y < 0) break; if (y < was - .01) back = true; was = y; } Same("one way only", back, false); pass(150); Same("then it rests", s.Pace, 0);
+            s.Searching = true; s.Results = rows; s.Query = "smile"; pass(90); Same("what was found", s.Lines.Count + " " + s.hits.Count(h => h.id.StartsWith("row:")) + " " + s.hits.Any(h => h.id == "field") + s.hits.Any(h => h.id == "search"), "2 2 TrueFalse");
+            s.Searching = false; s.Results = null; pass(90); Same("and back", s.Lines[0].title, "Song 1");
+        }
+    }
     static void Coming() {
         using (var g = new Gpu(IntPtr.Zero, 1280, 720)) {
             var s = new Scene(g); double now = 1000; Action<int> pass = n => { for (int i = 0; i < n; i++) { now += 16; s.Draw(now, 0); } }; s.time = "10:28"; pass(90); double all = Lit(g); s.Here = false; pass(11); double part = g.Seen; pass(20);
@@ -103,7 +122,7 @@ public static class Tests {
         float alone, both; Same("the font is there", Shapes.Khmer("\u1780"), true); Same("only for Khmer", Shapes.Khmer("abc"), false); Shapes.Word("ball", "\u1780", 0, out alone).Dispose(); Shapes.Word("ball", "\u1780\u17D2\u1780", 0, out both).Dispose();
         Same("a letter below another takes no room beside it", both < alone * 1.5, true);
     }
-    public static int Run() { Glass(); Coming(); Khmer(); Songs(); Songs2(); Quick(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
+    public static int Run() { Glass(); Searches(); Coming(); Khmer(); Songs(); Songs2(); Quick(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
 } }
 '@) -ReferencedAssemblies System, System.Core, System.Drawing, System.Web.Extensions
 [Lyr.Shapes]::Read((Join-Path $PSScriptRoot 'shapes.txt'))

@@ -238,7 +238,7 @@ public static class App {
         last = Now;
     }
     public static void Open(bool on) {
-        if (on == scene.full || on && scene.song == null) return; scene.Open(on); stirred = Now; dirty = true; down = null;
+        if (on == scene.full || on && scene.song == null) return; if (on) Find(false); scene.Open(on); stirred = Now; dirty = true; down = null;
         if (on) { full_ = true; closing = false; seen = true; Lift(); Region(true); had = false; SetForegroundWindow(touch); RegisterHotKey(touch, 1, 0x4000, 0x1B); SetThreadExecutionState(0x80000002); }
         else { closing = true; closed = Now; UnregisterHotKey(touch, 1); SetThreadExecutionState(0x80000000); }
     }
@@ -248,14 +248,15 @@ public static class App {
             if (h == touch) switch (m) {
                 case 0x201: case 0x203: Down((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
                 case 0x200: if (full_) { Pt p; GetCursorPos(out p); if (p.x != mouse.x || p.y != mouse.y) Stir(); } dirty = true; Move((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
-                case 0x20A: Pt q; GetCursorPos(out q); var over_ = scene.Under(q.x - screen.l, q.y - screen.t); if (over_ != null && over_.piece == "queue") { scene.Roll(-Math.Sign((short)((long)w >> 16))); dirty = true; } return IntPtr.Zero;
+                case 0x20A: Pt q; GetCursorPos(out q); var over_ = scene.Under(q.x - screen.l, q.y - screen.t); if (over_ != null && over_.piece == "queue") { scene.Roll((short)((long)w >> 16) / -120.0 * 1.4); dirty = true; } return IntPtr.Zero;
                 case 0x202: Up((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
                 case 0x215: down = piece = null; dirty = true; break;
                 case 0x20: SetCursor(scene.full && scene.quiet ? IntPtr.Zero : LoadCursorW(IntPtr.Zero, (IntPtr)(scene.hover != "" && scene.hover != "back" && scene.hover != "clock" && scene.hover != "queue" && scene.hover != "bar" ? 32649 : 32512))); return (IntPtr)1;
                 case 0x21: return (IntPtr)(scene.full ? 1 : 3);
                 case 0x312: Open(false); return IntPtr.Zero;
-                case 0x100: Stir(); switch ((int)w) { case 0x1B: Open(false); break; case 0x20: Ask("play"); break; case 0x25: Ask("prev"); break; case 0x27: Ask("next"); break; } return IntPtr.Zero;
-                case 0x06: if (((long)w & 0xffff) != 0) had = true; else if (had && scene.full) Open(false); break;
+                case 0x102: if (scene.Typing) { Typed((char)(int)w); return IntPtr.Zero; } break;
+                case 0x100: if (scene.Typing) { Press((int)w); return IntPtr.Zero; } Stir(); switch ((int)w) { case 0x1B: Open(false); break; case 0x20: Ask("play"); break; case 0x25: Ask("prev"); break; case 0x27: Ask("next"); break; } return IntPtr.Zero;
+                case 0x06: if (((long)w & 0xffff) != 0) had = true; else if (had && scene.full) Open(false); else if (scene.Typing) { scene.Typing = false; if (scene.Query.Length == 0) Find(false); dirty = true; } break;
             }
             if (m == 0x7E || m == 0x1A && (long)w == 0x14) { if (m == 0x7E) lost = true; else wallRead = ""; slow = -9999; }
         } catch (Exception e) { Log(e); }
@@ -277,6 +278,38 @@ public static class App {
         if (was == "rail") { if (now != null && now.length > 0) { double to = scene.Along("rail", x) * now.length; Ask("seek " + to.ToString(CultureInfo.InvariantCulture)); zero = aim = to * 1000 - Now; scene.clock = to * 1000; } return; }
         if (hit != null && hit.id == was) Click(was);
     }
+    // --- The search. The keyboard is only taken while something is typed, and then given back.
+    static IntPtr before; static Search.Answer answer; static int covers;
+    [DllImport("user32")] static extern bool OpenClipboard(IntPtr h);
+    [DllImport("user32")] static extern bool CloseClipboard();
+    [DllImport("user32")] static extern IntPtr GetClipboardData(uint kind);
+    [DllImport("kernel32")] static extern IntPtr GlobalLock(IntPtr h);
+    [DllImport("kernel32")] static extern bool GlobalUnlock(IntPtr h);
+    static string Copied() { if (!OpenClipboard(touch)) return ""; try { var h = GetClipboardData(13); var p = h == IntPtr.Zero ? h : GlobalLock(h); if (p == IntPtr.Zero) return ""; try { return Marshal.PtrToStringUni(p) ?? ""; } finally { GlobalUnlock(h); } } finally { CloseClipboard(); } }
+    static void Find(bool on) {
+        dirty = true; if (on != scene.Searching) { scene.Searching = on; scene.Query = ""; Changed(); }
+        if (on) { var f = GetForegroundWindow(); if (f != touch) before = f; scene.Typing = true; scene.TypedAt = Now; SetForegroundWindow(touch); if (!raised) Low(); return; }
+        if (!scene.Typing) return; scene.Typing = false; if (GetForegroundWindow() == touch && before != IntPtr.Zero) SetForegroundWindow(before);
+    }
+    static void Changed() {
+        bool some = scene.Query.Trim().Length > 0; scene.Picked = -1; scene.TypedAt = Now; scene.Note = null; if (!some) scene.Results = null; scene.Finding = !scene.Searching ? "" : some ? "Searching\u2026" : Recent.All.Count > 0 ? "Recently played" : ""; Search.For(scene.Query, Has(null)); dirty = true;
+    }
+    static void Typed(char c) {
+        string q = scene.Query, was = q;
+        if (c == 8) q = q.Length == 0 ? q : q.Substring(0, q.Length - (q.Length > 1 && char.IsLowSurrogate(q[q.Length - 1]) ? 2 : 1)); else if (c == 127) q = q.TrimEnd().Substring(0, q.TrimEnd().LastIndexOf(' ') + 1); else if (c == 22) q += Copied().Split('\r', '\n')[0]; else if (c >= ' ') q += c;
+        if (q.Length > 80) q = q.Substring(0, 80); if (q == was) return; scene.Query = q; Changed();
+    }
+    static void Press(int key) {
+        int n = scene.Lines.Count; if (key == 0x1B) Find(false); else if (key == 0x0D) { if (n > 0 && (scene.Results != null || scene.Picked >= 0)) Again(scene.Lines[Math.Max(0, Math.Min(n - 1, scene.Picked))]); }
+        else if ((key == 0x26 || key == 0x28) && n > 0) { scene.Picked = Math.Max(0, Math.Min(n - 1, scene.Picked + (key == 0x28 ? 1 : -1))); scene.Reach(scene.Picked); } dirty = true;
+    }
+    // What was found comes from another thread.
+    static void Hear() {
+        var a = Search.Now; if (a == null || !scene.Searching || a.text != scene.Query.Trim() || a == answer && a.covers == covers) return; if (a != answer) { scene.Results = a.rows ?? new List<Row>(); scene.Finding = a.state; } answer = a; covers = a.covers; dirty = true;
+    }
+    // Whether the music comes from Spotify. For a song that was searched for it is enough that Spotify runs.
+    static bool Has(string app) { if (app == null) app = now != null ? now.app : ""; if (app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) return true; var all = Process.GetProcessesByName("Spotify"); foreach (var p in all) p.Dispose(); return all.Length > 0; }
+
     public static void Click(string id) {
         dirty = true; string[] p = id.Split(':');
         switch (p[0]) {
@@ -286,6 +319,8 @@ public static class App {
             case "browse": case "card": if (!scene.full) scene.browse = !scene.browse; break;
             case "prev": case "next": case "play": Ask(id); break;
             case "mute": scene.muted = !scene.muted; Loud.Mute(scene.muted); break;
+            case "search": case "field": Find(true); break;
+            case "unsearch": Find(false); break;
             case "row": Again(scene.Lines[Math.Min(int.Parse(p[1]), scene.Lines.Count - 1)]); break;
             case "song": Again(Recent.All[Math.Min(int.Parse(p[1]), Recent.All.Count - 1)].Row); break;
             case "screen": screenWanted = Screens[(Math.Max(0, Array.IndexOf(Screens, screenWanted)) + 1) % screens]; lost = true; Keep(); break;
@@ -295,17 +330,17 @@ public static class App {
     // Any other song is given to Spotify as a link. Its window is kept where it was.
     class Way { public Row to; public string step, was, turn, album, passed; public double since, turned; public bool again, strayed; public IntPtr window, above, front; public bool small; public int next, tries; public Album list; public volatile bool done; }
     static volatile Way goes; static string proved; static readonly HashSet<string> unlike = new HashSet<string>(); static double noted;
-    static bool Is(Row r) { return now != null && (r.song == now || Lyrics.Same(r.title, now.title, now.by)); }
-    static int Place(Album list, Row r) { return list.rows.FindIndex(x => x == r || Lyrics.Same(x.title, r.title, r.by)); }
+    static bool Is(Row r) { return now != null && (r.song == now || Lyrics.Same(r.title, now.title, now.by) && (r.art == null || Lyrics.Sung(r.by, now.by))); }
+    static int Place(Album list, Row r) { return list.rows.FindIndex(x => x == r || Lyrics.Same(x.title, r.title, r.by) && (r.art == null || Lyrics.Sung(x.by, r.by))); }
     static void Again(Row r) {
-        if (Is(r)) { Ask("play"); return; } scene.Note = null; var way = new Way { to = r, since = Now, list = now == null ? null : now.list, album = now == null ? "" : now.album }; goes = way; scene.Going = r; if (Steps(way)) return;
-        string app = r.song != null ? r.song.app : now != null ? now.app : ""; if (app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) { Link(way); return; }
+        if (Is(r)) { Ask("play"); if (r.art != null) Find(false); return; } scene.Note = null; var way = new Way { to = r, since = Now, list = now == null ? null : now.list, album = now == null ? "" : now.album }; goes = way; scene.Going = r; if (Steps(way)) return;
+        string app = r.song != null ? r.song.app : now != null ? now.app : ""; if (r.art != null ? Has(app) : app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) { Link(way); return; }
         End(true); Start("https://music.youtube.com/search?q=" + Uri.EscapeDataString(r.title + " " + r.by));
     }
     static bool Start(string what) { try { using (Process.Start(what)) { } return true; } catch (Exception e) { Log(e); return false; } }
     static void Step(Way w, string step) { w.step = step; w.since = Now; w.again = false; }
     static void End(bool well) {
-        var w = goes; goes = null; w.done = true; scene.Going = null; dirty = true; if (well) return;
+        var w = goes; goes = null; w.done = true; scene.Going = null; dirty = true; if (well) { if (w.to.art != null || scene.Searching) Find(false); return; }
         if (w.strayed) Ask(w.turn == "next" ? "prev" : "next"); scene.Note = "Spotify could not switch to that one"; noted = Now;
     }
     // The first step shows whether the songs play in the order of the album. After that all are taken at once.
@@ -320,8 +355,8 @@ public static class App {
         ThreadPool.QueueUserWorkItem(o => { try { Albums.Name(new List<Row> { w.to }, album, (to, what) => Lyrics.Ask(to, what)); } catch (Exception) { } w.again = true; });
     }
     static void Go() {
-        var w = goes; double since = Now - w.since; dirty = true; if (now == null) { if (since > 4000) End(false); return; }
-        if (now.list == null && w.list != null && now.album == w.album) { now.list = w.list; sought = true; }
+        var w = goes; double since = Now - w.since; dirty = true; if (now == null && w.step != "ask") { if (since > 6000) End(false); return; }
+        if (now != null && now.list == null && w.list != null && now.album == w.album) { now.list = w.list; sought = true; }
         if (w.step != "ask" && Is(w.to)) {
             if (w.step == "steps") { proved = w.album; Step(w, "there"); since = 0; } if (playing || since > 4000) End(true); else if (since > 700 && !w.again) { w.again = true; Ask("resume"); } return;
         }
@@ -422,7 +457,7 @@ public static class App {
         if (lookCalm != Ani.Calm) { Ani.Calm = lookCalm; dirty = true; } if (full_) return;
         bool was = seen, hide = !lookSkylight; seen = lookSeen && !hide; if (seen && !was) dirty = true; if (hide != Hidden) { Hidden = hide; ShowWindow(show, hide ? 0 : 4); ShowWindow(touch, hide ? 0 : 4); }
         // Win+D lifts the desktop over all windows, and this with it.
-        if (lookUnder) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
+        if (lookUnder) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow()) && GetForegroundWindow() != touch) Low();
     }
     // Skylight has a setting for animations, which can be on although they are off in Windows.
     static bool Calm() {
@@ -446,7 +481,7 @@ public static class App {
         while (!Over) {
             Msg m; while (PeekMessageW(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessageW(ref m); }
             try {
-                if (lost || gpu.Lost) { if (scene.full) Open(false); Thread.Sleep(300); Build(); } Listen(); Tend(); Hang(); if (closing && Now - closed > 950) { closing = false; full_ = false; Low(); Region(true); dirty = true; }
+                if (lost || gpu.Lost) { if (scene.full) Open(false); Thread.Sleep(300); Build(); } Listen(); Hear(); Tend(); Hang(); if (closing && Now - closed > 950) { closing = false; full_ = false; Low(); Region(true); dirty = true; }
                 bool here = seen || full_; if (here != scene.Here) { scene.Here = here; dirty = true; }
                 if (scene.Gone) { MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 400, 0x4ff, 4); continue; }
                 Pt p; GetCursorPos(out p); bool moved = p.x != mouse.x || p.y != mouse.y; mouse = p;

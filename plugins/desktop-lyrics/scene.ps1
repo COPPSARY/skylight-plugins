@@ -164,7 +164,7 @@ public class Scene {
 
     // Draws it all. now is in milliseconds.
     public void Draw(double now, int every) {
-        double dt = Clamp(now - last, 0, 100); last = now; Ani.Now = now; Ani.Moving = false; hits.Clear(); if (playing && !Ani.Calm) sway += dt; bool settle = false;
+        double dt = Clamp(now - last, 0, 100); last = now; frame = Math.Min(dt, 60); Ani.Now = now; Ani.Moving = false; hits.Clear(); if (playing && !Ani.Calm) sway += dt; bool settle = false;
         var want = song == null ? Inks.None : song.ink; double f = 1 - Math.Exp(-dt / 300);
         for (int i = 0; i < 3; i++) { var c = Mix(ink[i], want[i], f); if (Math.Abs(c.r - want[i].r) + Math.Abs(c.g - want[i].g) + Math.Abs(c.b - want[i].b) > .01) settle = true; ink[i] = c; }
         double thickTo = full && Style == 0 ? 1 : 0; thick += (thickTo - thick) * (1 - Math.Exp(-dt / 260)); if (Math.Abs(thick - thickTo) > .004) settle = true;
@@ -191,7 +191,7 @@ public class Scene {
         g.Alpha = 1; if (barOn[0] > 0 && song != null) Bar();
         g.End(ink[0], ink[1], ink[2], every); Ahead(); Sweep();
         bool words = playing && song != null && song.words.Any(w => clock > w.at - 270 && clock < w.at + Math.Max(380, w.takes + 380));
-        Pace = Ani.Moving || settle || words || playing && full || blocks.Any(b => b.gone > 0) ? 2 : playing ? 1 : 0;
+        Pace = Ani.Moving || settle || words || playing && full || blocks.Any(b => b.gone > 0) ? 2 : playing || Typing ? 1 : 0;
     }
 
     void Clock(Mat world) {
@@ -210,36 +210,72 @@ public class Scene {
         Touch("clock", "clock", m, 0, 0, 380, 273);
     }
 
-    // The songs of the album from the one that plays on, or those that were played last.
-    public List<Row> Lines = new List<Row>(); public Row Going; object listed; readonly Ani seen = new Ani(1), roll = new Ani(0); double rolled;
-    public void Roll(int steps) { rolled = Clamp(rolled + steps, 0, Math.Max(0, Lines.Count - 5)); roll.To(380, rolled); }
+    // The songs of the album from the one that plays on, those that were played last, or what was searched for.
+    public List<Row> Lines = new List<Row>(); public Row Going; object listed; readonly Ani seen = new Ani(1), find = new Ani(0), thumb = new Ani(0);
+    public bool Searching, Typing; public string Query = "", Finding = ""; public List<Row> Results; public int Picked = -1; public double TypedAt;
+    // rolled is where the list should be, in rows, and at_ where it is. It follows like something heavy on a spring. Past an end it gives a little, and comes back.
+    double rolled, at_, speed, most, rolledAt = -9999, frame;
+    public void Roll(double rows) {
+        double to = rolled + rows, end = rows > 0 ? most : 0; bool past = rows > 0 ? to > end : to < end; rolledAt = Ani.Now;
+        if (!past) rolled = to; else { bool was = rows > 0 ? rolled > end : rolled < end; rolled = end + Clamp(was ? rolled - end + rows * .35 : (to - end) * .35, -.85, .85); }
+    }
+    // Brings a row into sight.
+    public void Reach(int row) { rolledAt = Ani.Now; if (row < rolled) rolled = row; else if (row > rolled + 3) rolled = Math.Min(most, row - 3); }
+    void Rolling(double dt) {
+        double edge = Clamp(rolled, 0, most); if (Ani.Calm) { rolled = at_ = edge; speed = 0; return; }
+        rolled += (edge - rolled) * (1 - Math.Exp(-dt / 95)); if (Math.Abs(rolled - edge) < .002) rolled = edge;
+        const double Pull = .0145; double off = at_ - rolled, k = (speed + Pull * off) * dt, e = Math.Exp(-Pull * dt); at_ = rolled + (off + k) * e; speed = (speed - Pull * k) * e;
+        if (Math.Abs(at_ - rolled) < .001 && Math.Abs(speed) < .00002 && rolled == edge) { at_ = rolled; speed = 0; } else Ani.Moving = true;
+    }
     bool Order() {
-        var album = song == null ? null : song.list; Lines.Clear(); if (album == null) { foreach (var s in Recent.All) Lines.Add(s.Row); return song != null && Recent.All.Count > 0 && Recent.All[0] == song; }
+        Lines.Clear(); if (Searching) { if (Results != null) Lines.AddRange(Results); else if (Query.Trim().Length == 0) foreach (var s in Recent.All) Lines.Add(s.Row); return false; }
+        var album = song == null ? null : song.list; if (album == null) { foreach (var s in Recent.All) Lines.Add(s.Row); return song != null && Recent.All.Count > 0 && Recent.All[0] == song; }
         int at = At(album, song); if (at < 0) Lines.Add(song.Row); for (int i = 0; i < album.rows.Count; i++) Lines.Add(album.rows[(Math.Max(0, at) + i) % album.rows.Count]); return true;
     }
     public static int At(Album album, Song s) { int at = album.rows.FindIndex(r => Lyrics.Same(r.title, s.title, s.by)); return at < 0 && album.real && s.no > 0 && s.no <= album.rows.Count && Lyrics.Bare(album.rows[s.no - 1].title).Length == 0 ? s.no - 1 : at; }
+    static readonly string[] Glass_ = { "M17 10.500Q17 13.192 15.096 15.096Q13.192 17 10.500 17Q7.808 17 5.904 15.096Q4 13.192 4 10.500Q4 7.808 5.904 5.904Q7.808 4 10.500 4Q13.192 4 15.096 5.904Q17 7.808 17 10.500Z", "M15.400 15.400L20 20" };
+    // Where songs are typed. It opens from the icon to the left.
+    void Field(Mat m, double f, double had) {
+        double w = 44 + 386 * f, x = 430 - w; g.Alpha = had * Clamp(f * 1.6, 0, 1); g.Glass(m, x, 2, w, 46, 23, Glass(), 1, Behind); Touch("field", "queue", m, x, 2, w, 46);
+        g.Alpha = had * Clamp(f * 2 - 1, 0, 1); if (g.Alpha <= 0) return; Icon(m, "search", Glass_, 24, x + 15, 15, 20, .75);
+        // Of a long text the end is shown, as that is where it goes on.
+        var t = Query.Length > 30 ? "\u2026" + Query.Substring(Query.Length - 29).TrimStart() : Query; double end = 0;
+        if (t.Length == 0) Say(m, "Search for a song", x + 48, 25, 18, false, White, .55, 320, 0, 0); else end = Say(m, t, x + 48, 25, 18, false, White, 1, 324, 0, 0) + (t.Length - t.TrimEnd(' ').Length) * 5;
+        if (Typing && (Ani.Now - TypedAt) % 1060 < 580) g.Plate(m, x + 48 + Math.Min(end, 326) + 1, 14, 2, 22, 1, White, 1);
+        if (hover == "unsearch") g.Plate(m, 388, 7, 36, 36, 18, White, .19); Icon(m, "close", new[] { "M6 6L18 18", "M18 6L6 18" }, 24, 397, 16, 18, .85); Touch("unsearch", "queue", m, 384, 5, 44, 40);
+    }
     void Queue(Mat world) {
-        bool on = Order(); if (Lines.Count == 0) return; var album = song == null ? null : song.list; object now = album == null ? (object)Recent.All : album;
-        if (now != listed) { listed = now; foreach (var r in Lines) r.placed = false; seen.Set(0); seen.To(800, 1); rolled = 0; roll.Set(0); }
-        bool right = look.place == "left"; var p = Place("queue"); double side = right ? 430 : 0, had = g.Alpha, shown = had * seen[0];
-        var m = world.Move(p.X + side, p.Y + 270, 70).TurnY(right ? -42 : 42).Move(-side, -270, 0); Touch("queue", "queue", m, 0, 0, 430, 56); g.Alpha = shown;
-        double left = 16; if (album == null) { left = 96; for (int i = Math.Min(3, Recent.All.Count) - 1; i >= 0; i--) Art(m, Recent.All[i], 16 + (2 - i) * 15, (2 - i) * 7, 34, 34, 6, 1, 1); }
-        Say(m, album == null ? "Recently played" : album.name, left, 13, 21, true, White, 1, 426 - left, 0, .7); Say(m, Note != null ? Note : album == null ? "Pick one to hear it again" : album.real ? album.by + "  \u00b7  " + album.rows.Count + " songs" : album.by, left, 38, 16, false, White, .75, 426 - left, 0, .7);
-        pick.To(900, on ? 1 : 0); g.Alpha = had;
+        bool on = Order(); if (Lines.Count == 0 && !Searching) return; var album = song == null || Searching ? null : song.list; object now = Searching && Results != null ? Results : album == null ? (object)Recent.All : album;
+        if (now != listed) { listed = now; foreach (var r in Lines) r.placed = false; seen.Set(0); seen.To(Searching ? 450 : 800, 1); rolled = at_ = speed = 0; }
+        bool right = look.place == "left"; var p = Place("queue"); double side = right ? 430 : 0, had = g.Alpha, shown = had * seen[0], f = find.To(520, Searching ? 1 : 0)[0];
+        var m = world.Move(p.X + side, p.Y + 270, 70).TurnY(right ? -42 : 42).Move(-side, -270, 0); Touch("queue", "queue", m, 0, 0, 430, 56);
+        if (f < 1) {
+            g.Alpha = shown * Clamp(1 - f * 1.6, 0, 1); double left = 16, wide = 370; if (album == null) { left = 96; for (int i = Math.Min(3, Recent.All.Count) - 1; i >= 0; i--) Art(m, Recent.All[i], 16 + (2 - i) * 15, (2 - i) * 7, 34, 34, 6, 1, 1); }
+            Say(m, album == null ? "Recently played" : album.name, left, 13, 21, true, White, 1, wide - left, 0, .7);
+            Say(m, Note != null ? Note : album == null ? "Pick one to hear it again" : album.real ? album.by + "  \u00b7  " + album.rows.Count + " songs" : album.by, left, 38, 16, false, White, .75, wide - left, 0, .7);
+            g.Alpha = had * Clamp(1 - f * 2, 0, 1); if (hover == "search") g.Plate(m, 384, 5, 40, 40, 20, White, .19); Icon(m, "search", Glass_, 24, 393, 14, 22, .95); if (!Searching) Touch("search", "queue", m, 382, 3, 44, 44);
+        }
+        if (f > 0) Field(m, f, had);
+        string status = !Searching ? "" : Note ?? Finding; g.Alpha = had * f; if (status.Length > 0) Say(m, status, 18, 70, 16, false, White, .75, 400, 0, .7);
+        pick.To(Searching ? 260 : 900, on ? 1 : 0); g.Alpha = had;
         if (pick[0] > 0) {
             var up = m.Move(0, 0, 34); g.Alpha = had * pick[0]; g.Shadow(up, -12, 82, 470, 80, 17, 40, .6);
             if (look.panes) g.Glass(up, -12, 60, 470, 80, 17, Glass(), 1, Behind);
             else g.Plate(up, -12, 60, 470, 80, 17, Mix(Col.Hex(0xa7a3a0), ink[0], .34), .92, Mix(Col.Hex(0x6f6c70), ink[0], .22), .88, 1, 1);
         }
-        g.Alpha = shown; double first = on ? 154 : 22;
+        g.Alpha = shown; double first = on ? 154 : status.Length > 0 ? 92 : 70; int above = on ? 1 : 0; most = Math.Max(0, (first + (Lines.Count - 1 - above) * 66 - 352) / 66); Rolling(frame);
+        double held = Clamp(at_, 0, most), over = at_ - held, more = Clamp((most - at_) / 1.2, 0, 1);
         for (int i = Lines.Count - 1; i >= 0; i--) {
-            var s = Lines[i]; bool top = on && i == 0; double y = top ? 69 : first + (i - (on ? 1 : 0)) * 66; if (!s.placed) { s.at.Set(y); s.placed = true; } s.at.To(900, y);
-            // They fade out towards the end, and where they roll below the one that plays.
-            y = s.at[0]; if (!top) y -= roll[0] * 66; double a = top ? 1 : Clamp(1 + (y - first) / 50, 0, 1) * (1 - Clamp((y - 280) / 260, 0, 1)); if (a < .02) continue;
-            var row = m.Move(0, 0, top ? 36 : 0); string id = "row:" + i; if (hover == id || s == Going) g.Plate(row, 0, y, 430, 62, 14, White, (s == Going ? .2 : .1) * a);
-            var cover = top ? song : s.song; if (cover != null) Art(row, cover, 18, y + 7, 48, 48, 7, 1, a); else Say(row, s.no.ToString(), 42, y + 31, 18, true, White, .6 * a, 60, 1, .7);
-            Say(row, s.title, 84, y + 19, 20, true, White, a, 330, 0, top ? 0 : .7); Say(row, s.by, 84, y + 43, 16, false, White, .75 * a, 330, 0, top ? 0 : .7); if (a > .3) Touch(id, "queue", row, 0, y, 430, 62);
+            var s = Lines[i]; bool top = on && i == 0; double y = top ? 69 : first + (i - above) * 66; if (!s.placed) { s.at.Set(y); s.placed = true; } s.at.To(900, y);
+            // They fade out where more follow, and where they roll below the one that plays. At an end all of them give, those nearest to it the most.
+            y = s.at[0]; if (!top) { double near = Clamp((i - above - held) / 4, 0, 1); y -= (held + over * (.45 + .55 * (over > 0 ? near : 1 - near))) * 66; }
+            double a = top ? 1 : Clamp(1 + (y - first) / 50, 0, 1) * (1 - Clamp((y - 280) / 260, 0, 1) * (.25 + .75 * more)); if (y > 420) a *= Clamp((540 - y) / 120, 0, 1); if (a < .02) continue;
+            var row = m.Move(0, 0, top ? 36 : 0); string id = "row:" + i; if (hover == id || s == Going || Searching && i == Picked) g.Plate(row, 0, y, 430, 62, 14, White, (hover == id && s != Going ? .1 : .2) * a);
+            if (s.none) a *= .4; var cover = top ? song : s.song ?? s.art; if (cover != null) Art(row, cover, 18, y + 7, 48, 48, 7, 1, a); else Say(row, s.no.ToString(), 42, y + 31, 18, true, White, .6 * a, 60, 1, .7);
+            Say(row, s.title, 84, y + 19, 20, true, White, a, 330, 0, top ? 0 : .7); Say(row, s.by, 84, y + 43, 16, false, White, .75 * a, 330, 0, top ? 0 : .7); if (a > (s.none ? .12 : .3)) Touch(id, "queue", row, 0, y, 430, 62);
         }
+        thumb.To(thumb[0] < .5 && last - rolledAt < 900 ? 200 : 500, most > 0 && last - rolledAt < 900 ? 1 : 0); if (last - rolledAt < 1000) Ani.Moving = true;
+        if (thumb[0] > 0) { double all = 352 + 62 - first, big = all * all / (all + most * 66), sunk = Math.Abs(over) * 40; big = Math.Max(24, big - sunk); g.Alpha = had * thumb[0]; g.Plate(m, right ? -9 : 436, first + (all - big) * (most > 0 ? held / most : 0), 4, big, 2, White, .45); }
         g.Alpha = had;
     }
 
