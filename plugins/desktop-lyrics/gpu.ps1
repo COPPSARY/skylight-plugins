@@ -129,6 +129,15 @@ public class Mat {
     }
 }
 
+// A picture that is ready for the graphics chip. Making it takes a while and can be done on any thread.
+public class Raw {
+    public byte[] all; public int w, h; public double wide, tall; public bool letters;
+    public Raw(Bitmap b, bool letters) {
+        w = b.Width; h = b.Height; wide = w; tall = h; this.letters = letters; var l = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        var from = new byte[l.Stride * h]; Marshal.Copy(l.Scan0, from, 0, from.Length); b.UnlockBits(l); if (!letters) { all = from; return; }
+        all = new byte[w * h]; for (int i = 0; i < all.Length; i++) all[i] = from[i * 4 + 3];
+    }
+}
 public class Tex { public IntPtr tex, view; public int w, h; public double wide, tall; public int used; }
 
 // The outlines in shapes.txt.
@@ -284,37 +293,34 @@ float4 ps(V i) : SV_Target {
     }
 
     // Pictures. The bitmap has to be 32 bits with its colours already multiplied. Letters keep only how thick they are, a quarter of the memory.
-    public Tex Upload(Bitmap b, bool mips, bool letters) {
-        var t = new Tex { w = b.Width, h = b.Height, wide = b.Width, tall = b.Height };
+    public Tex Upload(Bitmap b, bool mips, bool letters) { return Upload(new Raw(b, letters), mips); }
+    public Tex Upload(Raw b, bool mips) {
+        bool letters = b.letters; var t = new Tex { w = b.w, h = b.h, wide = b.wide, tall = b.tall };
         var d = new TexDesc { w = t.w, h = t.h, mips = mips ? 0 : 1, array = 1, format = letters ? 65 : 87, samples = 1, bind = mips ? 0x28 : 8, misc = mips ? 1 : 0 };
         Ok(dev.CreateTexture2D(ref d, IntPtr.Zero, out t.tex), "CreateTexture2D"); Ok(dev.CreateShaderResourceView(t.tex, IntPtr.Zero, out t.view), "CreateShaderResourceView");
-        var l = b.LockBits(new Rectangle(0, 0, t.w, t.h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        if (!letters) ctx.UpdateSubresource(t.tex, 0, IntPtr.Zero, l.Scan0, l.Stride, 0);
-        else {
-            var all = new byte[l.Stride * t.h]; Marshal.Copy(l.Scan0, all, 0, all.Length); for (int i = 0; i < t.w * t.h; i++) all[i] = all[i * 4 + 3];
-            var held = GCHandle.Alloc(all, GCHandleType.Pinned); try { ctx.UpdateSubresource(t.tex, 0, IntPtr.Zero, held.AddrOfPinnedObject(), t.w, 0); } finally { held.Free(); }
-        }
-        b.UnlockBits(l);
+        var held = GCHandle.Alloc(b.all, GCHandleType.Pinned); try { ctx.UpdateSubresource(t.tex, 0, IntPtr.Zero, held.AddrOfPinnedObject(), letters ? t.w : t.w * 4, 0); } finally { held.Free(); }
         if (mips) ctx.GenerateMips(t.view);
         mine.Add(t); return t;
     }
     public void Drop(Tex t) { if (t == null || !mine.Remove(t)) return; Marshal.Release(t.view); Marshal.Release(t.tex); }
     // Draws with GDI+ into a picture of w by h units, k dots to a unit.
-    public Tex Paint(double w, double h, double k, bool letters, Action<Graphics> draw) {
+    public Tex Paint(double w, double h, double k, bool letters, Action<Graphics> draw) { return Upload(Painted(w, h, k, letters, draw), true); }
+    public static Raw Painted(double w, double h, double k, bool letters, Action<Graphics> draw) {
         using (var b = new Bitmap(Math.Max(1, Math.Min(4096, (int)Math.Ceiling(w * k))), Math.Max(1, Math.Min(4096, (int)Math.Ceiling(h * k))), PixelFormat.Format32bppPArgb)) {
             using (var g = Graphics.FromImage(b)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; g.ScaleTransform((float)k, (float)k); draw(g); }
-            var t = Upload(b, true, letters); t.wide = b.Width / k; t.tall = b.Height / k; return t;
+            return new Raw(b, letters) { wide = b.Width / k, tall = b.Height / k };
         }
     }
     // The same, but soft, for shadows below letters.
-    public Tex Soft(double w, double h, double k, int far, Action<Graphics> draw) {
+    public Tex Soft(double w, double h, double k, int far, Action<Graphics> draw) { return Upload(Softened(w, h, k, far, draw), true); }
+    public static Raw Softened(double w, double h, double k, int far, Action<Graphics> draw) {
         using (var b = new Bitmap(Math.Max(1, (int)Math.Ceiling(w * k)), Math.Max(1, (int)Math.Ceiling(h * k)), PixelFormat.Format32bppPArgb)) {
             using (var g = Graphics.FromImage(b)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.ScaleTransform((float)k, (float)k); draw(g); }
             var l = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
             var all = new byte[l.Stride * b.Height]; Marshal.Copy(l.Scan0, all, 0, all.Length);
             for (int turn = 0; turn < 2; turn++) { Blur(all, b.Width, b.Height, 4, l.Stride, far); Blur(all, b.Height, b.Width, l.Stride, 4, far); }
             Marshal.Copy(all, 0, l.Scan0, all.Length); b.UnlockBits(l);
-            var t = Upload(b, true, true); t.wide = b.Width / k; t.tall = b.Height / k; return t;
+            return new Raw(b, true) { wide = b.Width / k, tall = b.Height / k };
         }
     }
     static void Blur(byte[] all, int n, int lines, int step, int next, int far) {

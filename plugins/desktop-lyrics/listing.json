@@ -4,6 +4,6 @@
   "github": "PromSereyreaksa",
   "systems": ["windows"],
   "needs": ["Python"],
-  "skylight": "0.8.9",
-  "license": "MIT, Apache-2.0 and OFL-1.1"
+  "skylight": "0.8.13",
+  "license": "MIT and OFL-1.1"
 }

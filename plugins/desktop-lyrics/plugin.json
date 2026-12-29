@@ -2,7 +2,7 @@
   "name": "Desktop lyrics",
   "description": "The words of the song that plays, on your desktop or the whole screen",
   "author": "PromSereyreaksa",
-  "version": "0.1",
+  "version": "0.2",
   "website": "https://github.com/COPPSARY/skylight-plugins",
   "command": {
     "windows": [
@@ -11,6 +11,7 @@
     ]
   },
   "interval": 15,
+  "start": "wake",
   "settings": [
     {
       "id": "show",
@@ -22,6 +23,26 @@
       "id": "quit",
       "type": "button",
       "label": "Hide the lyrics"
+    },
+    {
+      "id": "screen",
+      "type": "choice",
+      "label": "Screen",
+      "options": [
+        {
+          "id": "main",
+          "label": "The main one"
+        },
+        {
+          "id": "second",
+          "label": "The second one"
+        },
+        {
+          "id": "third",
+          "label": "The third one"
+        }
+      ],
+      "default": "main"
     },
     {
       "id": "style",
@@ -70,24 +91,13 @@
       "note": "You can drag each part anywhere on the desktop. This undoes that"
     },
     {
-      "id": "screen",
-      "type": "choice",
-      "label": "Screen",
-      "options": [
-        {
-          "id": "main",
-          "label": "The main one"
-        },
-        {
-          "id": "second",
-          "label": "The second one"
-        },
-        {
-          "id": "third",
-          "label": "The third one"
-        }
-      ],
-      "default": "main"
+      "id": "dark",
+      "type": "number",
+      "label": "Darken the wallpaper",
+      "min": 0,
+      "max": 80,
+      "unit": " %",
+      "default": 45
     },
     {
       "id": "clock",
@@ -98,8 +108,9 @@
     {
       "id": "list",
       "type": "switch",
-      "label": "Recently played",
-      "default": true
+      "label": "Songs of the album",
+      "default": true,
+      "note": "The last songs, if the album is not known"
     },
     {
       "id": "bar",
@@ -113,21 +124,6 @@
       "type": "switch",
       "label": "Light along the edge",
       "default": true
-    },
-    {
-      "id": "dark",
-      "type": "number",
-      "label": "Darken the wallpaper",
-      "min": 0,
-      "max": 80,
-      "unit": " %",
-      "default": 45
-    },
-    {
-      "id": "start",
-      "type": "switch",
-      "label": "Turn on when I sign in",
-      "default": false
     }
   ]
 }

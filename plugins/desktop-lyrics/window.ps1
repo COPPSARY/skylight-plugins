@@ -90,6 +90,11 @@ public static class App {
     [DllImport("gdi32", CharSet = CharSet.Unicode)] static extern IntPtr CreateDCW(string d, string n, IntPtr o, IntPtr m);
     [DllImport("gdi32")] static extern int GetDeviceCaps(IntPtr dc, int what);
     [DllImport("gdi32")] static extern bool DeleteDC(IntPtr dc);
+    [StructLayout(LayoutKind.Sequential)] struct Chip { public IntPtr dc; public uint chip, idLow; public int idHigh; public uint source; }
+    [StructLayout(LayoutKind.Sequential)] struct Beat { public uint chip, device, source; }
+    [DllImport("gdi32")] static extern int D3DKMTOpenAdapterFromHdc(ref Chip c);
+    [DllImport("gdi32")] static extern int D3DKMTWaitForVerticalBlankEvent(ref Beat b);
+    [DllImport("gdi32")] static extern int D3DKMTCloseAdapter(ref uint chip);
     [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr h, uint how);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr m, ref Info i);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Info { public int size; public Rect all, work; public uint flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string name; }
@@ -98,15 +103,18 @@ public static class App {
     static IntPtr show, touch; static Proc proc; static Gpu gpu; static Scene scene; static Rect screen; static string home; static bool free; static readonly Stopwatch watch = Stopwatch.StartNew();
     static double Now { get { return watch.Elapsed.TotalMilliseconds; } }
     static bool dirty = true, lost, seen = true, had, closing; static double tended = -9999, slow = -9999, stirred, stale, closed; static Pt mouse;
-    static string settingsRead = "", wallRead = "", screenWanted = "main", regionWas = "", styleSeen, placeSeen; static double regionAt;
+    static string settingsRead = "-", wallRead = "", screenWanted = "main", regionWas = "", styleSeen, placeSeen, screenSeen; static Dictionary<string, object> settings; static double regionAt;
     static string down; static string piece; static Pt from; static PointF start; static bool dragged; static Dictionary<string, object> kept = new Dictionary<string, object>();
 
     // --- What the part that asks Windows for the song says, on a thread of its own.
-    class News { public string title, by, app; public byte[] art; public double length, at, stamp; public bool playing, none; }
+    class News { public string title, by, app, album, key; public byte[] jpeg; public Bitmap cover; public Col[] ink; public int no; public double length, at, stamp; public bool playing, shuffled, none; }
     static readonly object gate = new object(); static News news; static readonly Queue<string> orders = new Queue<string>(); static readonly AutoResetEvent bell = new AutoResetEvent(false);
-    public static volatile bool Over; static double zero; static Song now; static double asked; static bool playing;
-    public static void Put(string title, string by, string app, byte[] art, double length, double at, bool playing) {
-        lock (gate) { if (art == null && news != null && news.title == title && news.by == by) art = news.art; news = new News { title = title, by = by, app = app, art = art, length = length, at = at * 1000, stamp = Now, playing = playing }; }
+    public static volatile bool Over; static double zero, aim; static Song now; static double asked; static bool playing, shuffled;
+    public static void Put(string title, string by, string app, string album, int no, byte[] art, double length, double at, bool playing, bool shuffled) {
+        var n = new News { title = title, by = by, app = app, album = album ?? "", no = no, length = length, at = at * 1000, stamp = Now, playing = playing, shuffled = shuffled };
+        // The cover is read and measured here, as that takes longer than the picture on the screen may.
+        if (art != null && art.Length > 0) try { using (var from = new MemoryStream(art)) using (var b = new Bitmap(from)) n.cover = Small(b, 600); n.ink = Inks.Of(n.cover); n.key = Recent.Hash(art); using (var to = new MemoryStream()) { n.cover.Save(to, ImageFormat.Jpeg); n.jpeg = to.ToArray(); } } catch (ArgumentException) { n.cover = null; }
+        lock (gate) { if (n.cover == null && news != null && news.title == title && news.by == by) { n.cover = news.cover; n.ink = news.ink; n.key = news.key; n.jpeg = news.jpeg; } news = n; }
     }
     public static void None() { lock (gate) news = new News { none = true }; }
     // Waits for something to do with the song.
@@ -121,26 +129,29 @@ public static class App {
         if (n != null && n.none) { if (now != null) { now = null; scene.song = null; playing = scene.playing = false; Tell(); } dirty = true; }
         else if (n != null) {
             if (now == null || now.title != n.title || now.by != n.by) {
-                now = Recent.All.FirstOrDefault(s => s.title == n.title && s.by == n.by) ?? new Song { title = n.title, by = n.by }; now.app = n.app; now.state = ""; now.words = new Word[0]; now.lines = new Line[0]; now.heard = Now; asked = 0; zero = double.NaN;
+                now = Recent.All.FirstOrDefault(s => s.title == n.title && s.by == n.by) ?? new Song { title = n.title, by = n.by }; now.app = n.app; now.state = ""; now.words = new Word[0]; now.lines = new Line[0]; now.heard = Now; asked = 0; zero = double.NaN; sought = false;
                 scene.song = now; if (Recent.All.Contains(now) || !Browser(n.app)) { Recent.First(now); Recent.Save(); } Tell();
             }
-            if (n.art != null && n.art.Length > 0) {
-                var key = Recent.Hash(n.art);
-                if (key != now.coverKey) try { using (var from = new MemoryStream(n.art)) using (var b = new Bitmap(from)) now.cover = Small(b, 600); now.coverKey = key; now.ink = Inks.Of(now.cover); if (Recent.All.Contains(now)) Recent.Save(); } catch (ArgumentException) { }
-            }
-            double at = n.at - n.stamp, off = at - zero; if (!n.playing) { zero = at; scene.clock = n.at; } else if (double.IsNaN(zero) || Math.Abs(off) > 350 || !playing) zero = at; else zero += off * .15;
+            if (n.cover != null && n.key != now.coverKey) { now.cover = n.cover; now.jpeg = n.jpeg; now.coverKey = n.key; now.ink = n.ink; if (Recent.All.Contains(now)) Recent.Save(); }
+            now.no = n.no; shuffled = n.shuffled; if (n.album.Length > 0 && n.album != now.album) { now.album = n.album; now.list = null; sought = false; if (Recent.All.Contains(now)) Recent.Save(); }
+            double at = n.at - n.stamp; if (!n.playing) { zero = aim = at; scene.clock = n.at; } else { aim = at; if (double.IsNaN(zero) || Math.Abs(at - zero) > 350 || !playing) zero = at; }
             if (n.length > 0 && Math.Abs(n.length - now.length) > .5) { bool new_ = Math.Abs(n.length - now.length) > 2; now.length = n.length; if (new_) asked = 0; }
             playing = scene.playing = n.playing; dirty = true;
         }
         if (now != null && asked == 0 && Now - now.heard > (now.length > 0 ? 300 : 4000)) { asked = Now; Lyrics.Find(now); }
+        if (now != null && !sought && scene.look.list && Now - now.heard > 700) { sought = true; if (now.list == null) Albums.Find(now); }
         if (now != null && now.state == "failed" && Now - asked > 30000) { asked = Now; Lyrics.Find(now); }
         if (now != null && now.state != told) {
             if (now.state == "none") { now.Give(new List<Line> { new Line { at = -60000, text = now.title } }); }
             if (now.state == "found" && !Recent.All.Contains(now)) { Recent.First(now); Recent.Save(); } Tell();
         }
-        if (playing && !double.IsNaN(zero)) { scene.clock = zero + Now; if (now != null && now.length > 0) scene.clock = Math.Min(scene.clock, now.length * 1000); }
+        if (goes != null) Go();
     }
-    static string told;
+    // The time of the song for the next picture. What Windows says is a little off each time, and is followed slowly, so that nothing jumps.
+    static void Follow(double at, double dt) {
+        if (!playing || double.IsNaN(zero)) return; zero += (aim - zero) * (1 - Math.Exp(-dt / 900)); scene.clock = zero + at; if (now != null && now.length > 0) scene.clock = Math.Min(scene.clock, now.length * 1000);
+    }
+    static string told; static bool sought;
     // For the card in Skylight.
     static void Tell() {
         told = now == null ? null : now.state; dirty = true;
@@ -152,28 +163,34 @@ public static class App {
     }
 
     // --- Files.
-    static void Write(string name, object what) {
-        try { string into = Path.Combine(home, name), fresh = into + ".new"; File.WriteAllText(fresh, new JavaScriptSerializer().Serialize(what), new UTF8Encoding(false)); if (File.Exists(into)) File.Replace(fresh, into, null); else File.Move(fresh, into); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    static readonly Dictionary<string, string> toWrite = new Dictionary<string, string>(); static readonly object disk = new object();
+    static void Write(string name, object what) { var text = new JavaScriptSerializer().Serialize(what); lock (toWrite) toWrite[name] = text; ThreadPool.QueueUserWorkItem(o => Flush()); }
+    static void Flush() {
+        lock (disk) {
+            Dictionary<string, string> all; lock (toWrite) { all = new Dictionary<string, string>(toWrite); toWrite.Clear(); }
+            foreach (var f in all) try { string into = Path.Combine(home, f.Key), fresh = into + ".new"; File.WriteAllText(fresh, f.Value, new UTF8Encoding(false)); if (File.Exists(into)) File.Replace(fresh, into, null); else File.Move(fresh, into); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
     static Dictionary<string, object> Read(string name) { try { return new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(home, name), Encoding.UTF8)) as Dictionary<string, object>; } catch (Exception) { return null; } }
     static T Of<T>(Dictionary<string, object> v, string name, T other) { object o; if (v == null || !v.TryGetValue(name, out o) || o == null) return other; try { return (T)Convert.ChangeType(o, typeof(T), CultureInfo.InvariantCulture); } catch (Exception) { return other; } }
     static void Keep() {
-        kept["style"] = scene.look.style; kept["styleSeen"] = styleSeen; kept["placeSeen"] = placeSeen; kept["moved"] = scene.moved.ToDictionary(m => m.Key, m => (object)new[] { m.Value.X, m.Value.Y }); Write("state.json", kept);
+        kept["style"] = scene.look.style; kept["styleSeen"] = styleSeen; kept["placeSeen"] = placeSeen; kept["screenSeen"] = screenSeen; kept["screen"] = screenWanted; kept["moved"] = scene.moved.ToDictionary(m => m.Key, m => (object)new[] { m.Value.X, m.Value.Y }); Write("state.json", kept);
     }
     static void Settings() {
-        var file = Path.Combine(home, "settings.json"); var stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file).Ticks.ToString() : ""; if (stamp == settingsRead) return; settingsRead = stamp; var s = Read("settings.json"); var look = scene.look;
+        Dictionary<string, object> s; lock (gate) { s = settings; settings = null; } if (s == null) return; var look = scene.look;
         look.clock = Of(s, "clock", true); look.list = Of(s, "list", true); look.bar = Of(s, "bar", true); look.glow = Of(s, "glow", true); look.dark = Of(s, "dark", 45) / 100.0;
         // The Aa button and dragging change these too, so a setting only counts when it is new.
         string style = Of(s, "style", "ball"), place = Of(s, "place", "middle"), on = Of(s, "screen", "main");
         if (style != styleSeen) { styleSeen = style; look.style = Math.Max(0, Array.IndexOf(new[] { "ball", "white", "green" }, style)); scene.Restyle(); }
         look.place = place; if (place != placeSeen) { if (placeSeen != null) scene.moved.Clear(); placeSeen = place; }
-        if (on != screenWanted) { screenWanted = on; lost = true; } Keep(); dirty = true;
+        if (on != screenSeen) { screenSeen = on; if (screenWanted != on) { screenWanted = on; lost = true; } } Keep(); dirty = true;
     }
 
     // --- The windows.
+    static readonly string[] Screens = { "main", "second", "third" }; static int screens = 1;
     static Rect Screen() {
-        var all = new List<Rect>(); EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr m, IntPtr dc, ref Rect r, IntPtr l) => { all.Add(r); return true; }, IntPtr.Zero);
-        all = all.OrderBy(r => r.l == 0 && r.t == 0 ? 0 : 1).ThenBy(r => r.l).ToList(); int n = screenWanted == "second" ? 1 : screenWanted == "third" ? 2 : 0; return all.Count == 0 ? new Rect { r = 1920, b = 1080 } : all[n < all.Count ? n : 0];
+        var all = new List<Rect>(); EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr m, IntPtr dc, ref Rect r, IntPtr l) => { all.Add(r); return true; }, IntPtr.Zero); screens = Math.Min(3, Math.Max(1, all.Count));
+        all = all.OrderBy(r => r.l == 0 && r.t == 0 ? 0 : 1).ThenBy(r => r.l).ToList(); int n = Array.IndexOf(Screens, screenWanted); return all.Count == 0 ? new Rect { r = 1920, b = 1080 } : all[n >= 0 && n < all.Count ? n : 0];
     }
     static void Build() {
         var old = scene; if (gpu != null) gpu.Dispose(); if (show != IntPtr.Zero) DestroyWindow(show); if (touch != IntPtr.Zero) DestroyWindow(touch);
@@ -182,10 +199,11 @@ public static class App {
         show = CreateWindowExW(0x80000 | 0x20 | 0x80 | 0x08000000 | 0x00200000, "SkylightLyrics", "Desktop lyrics", 0x80000000, screen.l, screen.t, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         touch = CreateWindowExW(0x80000 | 0x80 | 0x08000000, "SkylightLyrics", "Desktop lyrics input", 0x80000000, screen.l, screen.t, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         if (show == IntPtr.Zero || touch == IntPtr.Zero) throw new Exception("Windows made no window"); SetLayeredWindowAttributes(touch, 0, 1, 2);
-        gpu = new Gpu(show, w, h); scene = new Scene(gpu); if (old != null) { scene.look = old.look; scene.moved = old.moved; scene.song = old.song; scene.playing = old.playing; scene.clock = old.clock; scene.volume = old.volume; scene.muted = old.muted; }
-        // A fast screen is not drawn on each time: 60 times a second is smooth, and it is on all day.
-        var i = new Info { size = Marshal.SizeOf(typeof(Info)) }; GetMonitorInfoW(MonitorFromWindow(show, 2), ref i); var dc = CreateDCW(i.name, null, IntPtr.Zero, IntPtr.Zero); int beats = dc == IntPtr.Zero ? 60 : GetDeviceCaps(dc, 116); if (dc != IntPtr.Zero) DeleteDC(dc);
-        every = Math.Max(1, Math.Min(2, (int)Math.Round(beats / 60.0)));
+        gpu = new Gpu(show, w, h); scene = new Scene(gpu); if (old != null) { scene.look = old.look; scene.moved = old.moved; scene.song = old.song; scene.playing = old.playing; scene.clock = old.clock; scene.volume = old.volume; scene.muted = old.muted; scene.time = old.time; scene.date = old.date; } scene.screens = screens;
+        var i = new Info { size = Marshal.SizeOf(typeof(Info)) }; GetMonitorInfoW(MonitorFromWindow(show, 2), ref i); var dc = CreateDCW(i.name, null, IntPtr.Zero, IntPtr.Zero); int beats = dc == IntPtr.Zero ? 60 : GetDeviceCaps(dc, 116);
+        if (wire.chip != 0) D3DKMTCloseAdapter(ref wire.chip); var chip = new Chip { dc = dc }; wire = dc != IntPtr.Zero && D3DKMTOpenAdapterFromHdc(ref chip) >= 0 ? new Beat { chip = chip.chip, source = chip.source } : new Beat(); if (dc != IntPtr.Zero) DeleteDC(dc);
+        // It is on all day, so a fast screen is only drawn on each time while something is used. Always a whole number of beats, or it would stutter.
+        beat = 1000.0 / Math.Max(30, Math.Min(500, beats)); every = Math.Max(1, (int)Math.Round(beats / 72.0)); quick = Math.Max(1, (int)Math.Round(beats / 150.0));
         Region(true); Low(); ShowWindow(show, 4); ShowWindow(touch, 4); dirty = true; slow = -9999;
     }
     // From the background a program may only lift the newest of its windows, but others may be put right behind that one.
@@ -203,7 +221,12 @@ public static class App {
         SetWindowRgn(touch, all, false);
     }
 
-    static bool full_; static int every = 1;
+    static bool full_; static int every = 1, quick = 1; static double beat = 1000 / 60.0, tick, stirredAt = -9999, last; static Beat wire;
+    // Waits for the screen itself, as any other clock is a little off, which is seen as a stutter now and then.
+    static void Wait(int each) {
+        for (int past = (int)((Now - last) / beat + .05); past < each; past++) { double from = Now; if (wire.chip != 0 && D3DKMTWaitForVerticalBlankEvent(ref wire) >= 0 && (Now - from > .05 || past + 1 < each)) continue; double left = (each - past) * beat - 1 - (Now - from); if (left >= 1) Thread.Sleep((int)Math.Min(left, 50)); break; }
+        last = Now;
+    }
     public static void Open(bool on) {
         if (on == scene.full || on && scene.song == null) return; scene.Open(on); stirred = Now; dirty = true; down = null;
         if (on) { full_ = true; closing = false; seen = true; Lift(); Region(true); had = false; SetForegroundWindow(touch); RegisterHotKey(touch, 1, 0x4000, 0x1B); SetThreadExecutionState(0x80000002); }
@@ -215,6 +238,7 @@ public static class App {
             if (h == touch) switch (m) {
                 case 0x201: case 0x203: Down((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
                 case 0x200: if (full_) { Pt p; GetCursorPos(out p); if (p.x != mouse.x || p.y != mouse.y) Stir(); } dirty = true; Move((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
+                case 0x20A: Pt q; GetCursorPos(out q); var over_ = scene.Under(q.x - screen.l, q.y - screen.t); if (over_ != null && over_.piece == "queue") { scene.Roll(-Math.Sign((short)((long)w >> 16))); dirty = true; } return IntPtr.Zero;
                 case 0x202: Up((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
                 case 0x215: down = piece = null; dirty = true; break;
                 case 0x20: SetCursor(scene.full && scene.quiet ? IntPtr.Zero : LoadCursorW(IntPtr.Zero, (IntPtr)(scene.hover != "" && scene.hover != "back" && scene.hover != "clock" && scene.hover != "queue" && scene.hover != "bar" ? 32649 : 32512))); return (IntPtr)1;
@@ -240,7 +264,7 @@ public static class App {
     static void Up(int x, int y) {
         string was = down; bool moved = dragged; down = piece = null; dragged = false; scene.knob = false; ReleaseCapture(); dirty = true;
         if (moved) { Keep(); return; } if (was == null) return; var hit = scene.Under(x, y);
-        if (was == "rail") { if (now != null && now.length > 0) { double to = scene.Along("rail", x) * now.length; Ask("seek " + to.ToString(CultureInfo.InvariantCulture)); zero = to * 1000 - Now; scene.clock = to * 1000; } return; }
+        if (was == "rail") { if (now != null && now.length > 0) { double to = scene.Along("rail", x) * now.length; Ask("seek " + to.ToString(CultureInfo.InvariantCulture)); zero = aim = to * 1000 - Now; scene.clock = to * 1000; } return; }
         if (hit != null && hit.id == was) Click(was);
     }
     public static void Click(string id) {
@@ -252,13 +276,45 @@ public static class App {
             case "browse": case "card": if (!scene.full) scene.browse = !scene.browse; break;
             case "prev": case "next": case "play": Ask(id); break;
             case "mute": scene.muted = !scene.muted; Loud.Mute(scene.muted); break;
-            case "row": case "song": Again(Recent.All[Math.Min(int.Parse(p[1]), Recent.All.Count - 1)]); break;
+            case "row": Again(scene.Lines[Math.Min(int.Parse(p[1]), scene.Lines.Count - 1)]); break;
+            case "song": Again(Recent.All[Math.Min(int.Parse(p[1]), Recent.All.Count - 1)].Row); break;
+            case "screen": screenWanted = Screens[(Math.Max(0, Array.IndexOf(Screens, screenWanted)) + 1) % screens]; lost = true; Keep(); break;
         }
     }
-    // Windows cannot play a song by its name. Spotify can look for it, and for all else the browser does.
-    static void Again(Song s) {
-        if (s == now) { Ask("play"); return; } var words = Uri.EscapeDataString(s.title + " " + s.by);
-        try { Process.Start(s.app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0 ? "spotify:search:" + words : "https://music.youtube.com/search?q=" + words); } catch (Exception e) { Log(e); }
+    // Windows cannot play a song by its name. Spotify plays one that it is given the link of. If that does not work, it is stepped to within the album.
+    class Way { public Row to; public string step = "ask", was; public double since; public bool opened, again; public IntPtr window, above, front; public bool small; public int next; }
+    static Way goes;
+    static bool Is(Row r) { return now != null && (r.song == now || Lyrics.Same(r.title, now.title, now.by)); }
+    static void Again(Row r) {
+        if (Is(r)) { Ask("play"); return; } string app = r.song != null ? r.song.app : now != null ? now.app : "";
+        if (app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) < 0) { Start("https://music.youtube.com/search?q=" + Uri.EscapeDataString(r.title + " " + r.by)); return; }
+        var way = goes = new Way { to = r, since = Now }; scene.Going = r; if (r.id != null) return; string album = r.song != null ? r.song.album : now != null && now.list != null && now.list.real ? now.album : "";
+        ThreadPool.QueueUserWorkItem(o => { try { Albums.Name(new List<Row> { r }, album, (to, what) => Lyrics.Ask(to, what)); } catch (Exception) { } way.again = true; });
+    }
+    static bool Start(string what) { try { using (Process.Start(what)) { } return true; } catch (Exception e) { Log(e); return false; } }
+    static void Step(Way w, string step) { w.step = step; w.since = Now; w.again = false; }
+    static void End(bool well) { var w = goes; goes = null; scene.Going = null; dirty = true; if (w.opened && well) Back(w); else if (!w.opened && !well) Start("spotify:search:" + Uri.EscapeDataString(w.to.title + " " + w.to.by)); }
+    static void Go() {
+        var w = goes; double since = Now - w.since; dirty = true;
+        if (Is(w.to) && w.step != "ask") { if (playing || w.step == "steps") { End(true); return; } if (since > 900 && !w.again) { w.again = true; Ask("resume"); } if (since > 4000) End(true); return; }
+        if (w.step == "ask") {
+            if (w.to.id != null) { Look(w); w.opened = Start("spotify:track:" + w.to.id); Step(w, "opened"); } else if (w.again || since > 7000) Steps(w);
+        } else if (w.step == "opened") { if (since > 4500) Steps(w); }
+        else if (now == null || shuffled) End(false);
+        else if (now.title != w.was) { int at = Scene.At(now.list ?? new Album(), now); if (now.list == null && since < 3000) return; if (at != w.next) { End(false); return; } Steps(w); }
+        // The first step back only goes to the start of the song.
+        else if (since > 2500) { if (w.again) End(false); else { w.again = true; w.since = Now; Ask(w.next < Scene.At(now.list, now) ? "prev" : "next"); } }
+    }
+    static void Steps(Way w) {
+        var list = now == null ? null : now.list; int at = list == null || !list.real || shuffled ? -1 : Scene.At(list, now), to = at < 0 ? -1 : list.rows.IndexOf(w.to); if (at < 0 || to < 0) { End(false); return; }
+        Step(w, "steps"); w.was = now.title; w.next = at + Math.Sign(to - at); Ask(to > at ? "next" : "prev");
+    }
+    // Spotify comes to the front with it. It goes back to where it was, so that the desktop stays in sight.
+    static IntPtr Spotify() { var h = IntPtr.Zero; foreach (var p in Process.GetProcessesByName("Spotify")) { if (h == IntPtr.Zero) h = p.MainWindowHandle; p.Dispose(); } return h; }
+    static void Look(Way w) { w.window = Spotify(); w.small = w.window == IntPtr.Zero || IsIconic(w.window); w.front = GetForegroundWindow(); w.above = w.window == IntPtr.Zero ? IntPtr.Zero : GetWindow(w.window, 3); }
+    static void Back(Way w) {
+        var h = Spotify(); if (h == IntPtr.Zero || h == w.front) return;
+        if (w.small) ShowWindowAsync(h, 7); else if (w.above != IntPtr.Zero) SetWindowPos(h, w.above, 0, 0, 0, 0, 0x4013); if (w.front != IntPtr.Zero && w.front != h) SetForegroundWindow(w.front);
     }
 
     // --- Now and then.
@@ -301,17 +357,29 @@ public static class App {
         if (fresh[0].Width == gpu.W && fresh[0].Height == gpu.H) { gpu.Drop(gpu.Back); gpu.Drop(scene.wall); scene.wall = gpu.Upload(fresh[0], false, false); gpu.Back = gpu.Upload(fresh[1], false, false); dirty = true; }
         foreach (var b in fresh) b.Dispose();
     }
+    // What has to be looked at now and then takes a few milliseconds each, in which nothing would move. So another thread does it.
+    static volatile bool lookSeen = true, lookUnder, lookCalm, lookFresh, lookSkylight = true; static string order; static double away, watched = -9999;
+    static void Watch() {
+        double since = Math.Min(1000, Now - watched); watched = Now;
+        var file = Path.Combine(home, "order"); if (File.Exists(file)) try { var what = File.ReadAllText(file).Trim(); File.Delete(file); if (what == "quit") { Over = true; return; } lock (gate) order = what; } catch (IOException) { }
+        file = Path.Combine(home, "settings.json"); var stamp = File.Exists(file) ? File.GetLastWriteTimeUtc(file).Ticks.ToString() : ""; if (stamp != settingsRead) { var s = Read("settings.json"); if (s != null || stamp == "") { settingsRead = stamp; lock (gate) settings = s ?? new Dictionary<string, object>(); } }
+        if (!free && Now - looked > 4000) { looked = Now; var all = Process.GetProcessesByName("skylight"); lookSkylight = all.Length > 0; foreach (var p in all) p.Dispose(); }
+        // Skylight runs the plugin every few seconds, which leaves a sign. When only the sign is missing, the plugin was turned off. Without Skylight nothing is shown, and it starts this again itself.
+        if (!free) { var sign = Path.Combine(home, "alive"); bool fresh = File.Exists(sign) && Math.Abs((DateTime.UtcNow - File.GetLastWriteTimeUtc(sign)).TotalSeconds) < 50; stale = lookSkylight && !fresh ? stale + since : 0; away = lookSkylight ? 0 : away + since; if (stale > 40000 || away > 60000) { Over = true; return; } }
+        lookCalm = Calm(); if (!full_ && show != IntPtr.Zero) { bool under; lookSeen = Seen(out under); lookUnder = under; } lookFresh = true;
+    }
+    static void Eyes() { SetThreadDpiAwarenessContext((IntPtr)(-4)); while (!Over) { try { Watch(); } catch (Exception e) { Log(e); } Thread.Sleep(350); } }
     static void Tend() {
-        if (Now - tended < 400) return; double since = Math.Min(1000, Now - tended); tended = Now; Settings(); var t = DateTime.Now; var c = CultureInfo.CurrentCulture;
-        var time = t.ToString(c.DateTimeFormat.ShortTimePattern.Contains("H") ? "H:mm" : "h:mm", CultureInfo.InvariantCulture); if (time != scene.time) { scene.time = time; scene.date = t.ToString("dddd, ", c) + t.ToString(c.DateTimeFormat.MonthDayPattern, c); dirty = true; }
-        var file = Path.Combine(home, "order"); if (File.Exists(file)) try { var what = File.ReadAllText(file).Trim(); File.Delete(file); if (what == "quit") Over = true; else if (what == "reset") { scene.moved.Clear(); Keep(); dirty = true; } else if (what == "open") Open(true); } catch (IOException) { }
-        if (!full_) {
-            bool under, was = seen, wanted = Wanted(since); seen = Seen(out under) && wanted; if (seen && !was) dirty = true; ShowWindow(show, Hidden ? 0 : 4); ShowWindow(touch, Hidden ? 0 : 4);
-            // Win+D lifts the desktop over all windows, and this with it.
-            if (under) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
+        if (Now - tended > 400) {
+            tended = Now; var t = DateTime.Now; var c = CultureInfo.CurrentCulture;
+            var time = t.ToString(c.DateTimeFormat.ShortTimePattern.Contains("H") ? "H:mm" : "h:mm", CultureInfo.InvariantCulture); if (time != scene.time) { scene.time = time; scene.date = t.ToString("dddd, ", c) + t.ToString(c.DateTimeFormat.MonthDayPattern, c); dirty = true; }
+            Loud.Look = seen; if (seen && !scene.knob && Loud.Read(scene)) dirty = true; if (Now - slow > 2000) { slow = Now; if (seen) Wall(); }
         }
-        Loud.Look = seen; if (seen && !scene.knob && Loud.Read(scene)) dirty = true;
-        if (Now - slow > 2000) { slow = Now; if (seen) Wall(); bool calm = Calm(); if (calm != Ani.Calm) { Ani.Calm = calm; dirty = true; } }
+        if (!lookFresh) return; lookFresh = false; Settings(); string what; lock (gate) { what = order; order = null; } if (what == "reset") { scene.moved.Clear(); Keep(); dirty = true; } else if (what == "open") Open(true);
+        if (lookCalm != Ani.Calm) { Ani.Calm = lookCalm; dirty = true; } if (full_) return;
+        bool was = seen, hide = !lookSkylight; seen = lookSeen && !hide; if (seen && !was) dirty = true; if (hide != Hidden) { Hidden = hide; ShowWindow(show, hide ? 0 : 4); ShowWindow(touch, hide ? 0 : 4); }
+        // Win+D lifts the desktop over all windows, and this with it.
+        if (lookUnder) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
     }
     // Skylight has a setting for animations, which can be on although they are off in Windows.
     static bool Calm() {
@@ -320,22 +388,18 @@ public static class App {
     }
     public static bool Moves(string settings, bool windows) { var m = Regex.Match(settings, @"^animations *= *(on|off)\b", RegexOptions.Multiline); return m.Success ? m.Groups[1].Value == "on" : windows; }
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
-    static bool Hidden; static double looked = -9999; static bool skylight;
-    // Skylight runs the plugin every few seconds, which leaves a sign. Without Skylight nothing is shown. When only the sign is missing, the plugin was turned off.
-    static bool Wanted(double since) {
-        if (free) return true; if (Now - looked > 4000) { looked = Now; var all = Process.GetProcessesByName("skylight"); skylight = all.Length > 0; foreach (var p in all) p.Dispose(); }
-        var sign = Path.Combine(home, "alive"); bool fresh = File.Exists(sign) && Math.Abs((DateTime.UtcNow - File.GetLastWriteTimeUtc(sign)).TotalSeconds) < 50; stale = skylight && !fresh ? stale + since : 0; if (stale > 40000) { Over = Off = true; } Hidden = !skylight; return !Hidden;
-    }
-    public static bool Off;
+    [DllImport("user32")] static extern IntPtr GetWindow(IntPtr h, uint which);
+    [DllImport("user32")] static extern bool ShowWindowAsync(IntPtr h, int how);
+    static bool Hidden; static double looked = -9999;
 
     static void Log(Exception e) { try { File.WriteAllText(Path.Combine(home, "error.txt"), DateTime.Now + "\r\n" + e); } catch (Exception) { } }
     public static int Frames; public static double Busy;
 
     public static void Run(string folder, bool alone) {
         home = folder; free = alone; Directory.CreateDirectory(home); SetThreadDpiAwarenessContext((IntPtr)(-4)); proc = Heard; var c = new Class { proc = proc, name = "SkylightLyrics" }; RegisterClassW(ref c);
-        Recent.Load(home); screenWanted = Of(Read("settings.json"), "screen", "main"); kept = Read("state.json") ?? kept; styleSeen = Of<string>(kept, "styleSeen", null); placeSeen = Of<string>(kept, "placeSeen", null); Build(); scene.look.style = Math.Max(0, Math.Min(2, Of(kept, "style", 0)));
+        Recent.Load(home); Watch(); if (Over) return; kept = Read("state.json") ?? kept; screenWanted = Of(kept, "screen", Of(settings, "screen", "main")); screenSeen = Of<string>(kept, "screenSeen", null); styleSeen = Of<string>(kept, "styleSeen", null); placeSeen = Of<string>(kept, "placeSeen", null); Build(); scene.look.style = Math.Max(0, Math.Min(2, Of(kept, "style", 0)));
         object where; if (kept.TryGetValue("moved", out where) && where is Dictionary<string, object>) foreach (var m in (Dictionary<string, object>)where) try { var p = (object[])m.Value; scene.moved[m.Key] = new PointF(Convert.ToSingle(p[0]), Convert.ToSingle(p[1])); } catch (Exception) { }
-        Tell(); int trouble = 0; double due = 0; timeBeginPeriod(1); Loud.Start();
+        Tell(); int trouble = 0; timeBeginPeriod(1); Loud.Start(); System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; new Thread(Eyes) { IsBackground = true }.Start();
         while (!Over) {
             Msg m; while (PeekMessageW(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessageW(ref m); }
             try {
@@ -347,15 +411,16 @@ public static class App {
                     if (moved && down == null && (mine || Desktop(at)) && p.x >= screen.l && p.x < screen.r && p.y >= screen.t && p.y < screen.b) { scene.mx = (p.x - screen.l) * 2.0 / gpu.W - 1; scene.my = (p.y - screen.t) * 2.0 / gpu.H - 1; dirty = true; }
                 }
                 if (scene.full && !scene.quiet && Now - stirred > 2200 && (scene.hover == "back" || scene.hover == "")) { scene.quiet = true; SetCursor(IntPtr.Zero); dirty = true; }
+                if (moved && scene.hover != "") stirredAt = Now;
                 if (dirty || scene.Pace > 0) {
-                    int pace = dirty ? 2 : scene.Pace; dirty = false; double began = Now; double idle = gpu.Waited; scene.Draw(Now, pace == 2 ? every : every * 2); Region(false); Frames++; double took = Now - began; Busy += took - (gpu.Waited - idle);
-                    // Not every screen makes it wait, so it keeps the pace by itself too.
-                    double least = pace == 2 ? 15 : 31; due = Math.Max(due + least, began); double left = due + least - Now; if (left >= 1) Thread.Sleep((int)Math.Min(left, least));
+                    dirty = false; int each = full_ || Ani.Moving || Now - stirredAt < 400 ? quick : every; Wait(each); double step = each * beat, began = Now, idle = gpu.Waited;
+                    // Pictures come at even times on the screen, though not here. So they are drawn for even times.
+                    double off = began - tick - step; tick = Math.Abs(off) > 60 ? began : tick + step + off * .06; Follow(tick, Math.Min(100, step)); scene.Draw(tick, 0); Region(false); Frames++; Busy += Now - began - (gpu.Waited - idle);
                 } else MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 60, 0x4ff, 4);
                 trouble = 0;
             } catch (Exception e) { Log(e); if (++trouble > 5) throw; lost = true; Thread.Sleep(500 * trouble); }
         }
-        UnregisterHotKey(touch, 1); DestroyWindow(show); DestroyWindow(touch); gpu.Dispose();
+        ShowWindow(show, 0); ShowWindow(touch, 0); Flush(); UnregisterHotKey(touch, 1); DestroyWindow(show); DestroyWindow(touch); gpu.Dispose();
     }
 }
 }

@@ -37,6 +37,9 @@ class Tests(unittest.TestCase):
 
     def test_turning_on(self):
         self.on(False)
+        (self.home / "off").touch()  # Hidden before.
+        self.assertEqual(main.act("wake")["text"], "Off")
+        main.background.assert_not_called()
         (self.home / "order").write_text("quit")  # Left from before, and would end it at once.
         (self.home / "error.txt").write_text("old")
         self.assertEqual(main.act("start")["text"], "On your desktop")
@@ -48,6 +51,13 @@ class Tests(unittest.TestCase):
         main.act("show")
         self.assertEqual(main.background.call_count, 2)
 
+    def test_showing_waits_for_one_that_ends(self):
+        self.on(True)
+        main.runs.side_effect = [True, True, False, False]
+        (self.home / "order").write_text("quit")
+        main.act("show")
+        main.background.assert_called_once_with()
+
     def test_orders_reach_it_only_while_it_runs(self):
         self.on(False)
         main.act("reset")
@@ -55,11 +65,13 @@ class Tests(unittest.TestCase):
         main.runs.return_value = True
         self.assertIsNone(main.act("open"))
         self.assertEqual((self.home / "order").read_text(), "open")
+        main.runs.side_effect = [True, True, False]
         self.assertEqual(main.act("quit")["text"], "Off")
         self.assertEqual((self.home / "order").read_text(), "quit")
+        self.assertTrue((self.home / "off").exists())
 
     def test_the_settings_are_those_the_desktop_reads(self):
-        mine = {s["id"] for s in json.loads((main.HERE / "plugin.json").read_text("utf-8"))["settings"] if s["type"] != "button"} - {"start"}
+        mine = {s["id"] for s in json.loads((main.HERE / "plugin.json").read_text("utf-8"))["settings"] if s["type"] != "button"}
         source = (main.HERE / "window.ps1").read_text("utf-8")
         for name in mine:
             self.assertIn(f'Of(s, "{name}"', source)
