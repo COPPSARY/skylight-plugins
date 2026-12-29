@@ -34,6 +34,7 @@ show, how dark the wallpaper gets, and whether it turns on when you sign in.
 
 - lrclib.net knows when a line starts, not each word. When each word lights up within its line is a guess from how long the words are.
 - Songs without synced lyrics show their title.
+- It moves if **Animations** is on in Skylight, also when they are off in Windows. The parts lean towards the mouse while it is over that screen.
 - It draws only while some of the desktop can be seen, and rests when the music is paused.
 - It lies above the icons on your desktop. They can still be clicked wherever there is no part of it.
 - It goes away when you close Skylight, and stops when you turn the plugin off.

@@ -3,7 +3,7 @@
 @'
 namespace Lyr {
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.Drawing.Drawing2D; using System.Drawing.Imaging;
-using System.Globalization; using System.IO; using System.Linq; using System.Runtime.InteropServices; using System.Text; using System.Threading; using System.Web.Script.Serialization;
+using System.Globalization; using System.IO; using System.Linq; using System.Runtime.InteropServices; using System.Text; using System.Text.RegularExpressions; using System.Threading; using System.Web.Script.Serialization;
 
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceList { }
 [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDeviceList { void x3(); [PreserveSig] int GetDefault(int flow, int role, out ISound d); }
@@ -311,8 +311,14 @@ public static class App {
             if (under) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
         }
         Loud.Look = seen; if (seen && !scene.knob && Loud.Read(scene)) dirty = true;
-        if (Now - slow > 2000) { slow = Now; if (seen) Wall(); int moves; if (SystemParametersInfoW(0x1042, 0, out moves, 0)) Ani.Calm = moves == 0; }
+        if (Now - slow > 2000) { slow = Now; if (seen) Wall(); bool calm = Calm(); if (calm != Ani.Calm) { Ani.Calm = calm; dirty = true; } }
     }
+    // Skylight has a setting for animations, which can be on although they are off in Windows.
+    static bool Calm() {
+        int moves; bool windows = !SystemParametersInfoW(0x1042, 0, out moves, 0) || moves != 0; string all = "";
+        try { all = File.ReadAllText(Path.Combine(Path.GetDirectoryName(home), "settings.txt")); } catch (IOException) { } catch (UnauthorizedAccessException) { } return !Moves(all, windows);
+    }
+    public static bool Moves(string settings, bool windows) { var m = Regex.Match(settings, @"^animations *= *(on|off)\b", RegexOptions.Multiline); return m.Success ? m.Groups[1].Value == "on" : windows; }
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
     static bool Hidden; static double looked = -9999; static bool skylight;
     // Skylight runs the plugin every few seconds, which leaves a sign. Without Skylight nothing is shown. When only the sign is missing, the plugin was turned off.

@@ -48,11 +48,17 @@ public static class Tests {
                     Same(place + " " + id + " can be clicked", s.Under(hit.at.Average(p => p.X), hit.at.Average(p => p.Y)).id, id);
                 }
             }
-            s.look.place = "middle"; s.Drag("main", -9999, -9999); Same("it cannot be lost", s.Place("main"), new PointF(20, 48)); s.Drag("clock", 300, 200); Same("dragged", s.Place("clock"), new PointF(300, 200));
+            s.look.place = "middle"; Func<float, bool, float> edge = (at, calm) => { Ani.Calm = calm; s.mx = at; pass(40); return s.hits.Last(x => x.id == "row:1").at.Min(q => q.X); }; float left = edge(-1, false), right = edge(1, false);
+            Same("it leans towards the mouse", Math.Abs(left - right) > 8, true); Same("but not without animations", Math.Abs(edge(-1, true) - edge(1, true)) < .1, true); Ani.Calm = false; s.mx = 0; pass(40);
+            s.Drag("main", -9999, -9999); Same("it cannot be lost", s.Place("main"), new PointF(20, 48)); s.Drag("clock", 300, 200); Same("dragged", s.Place("clock"), new PointF(300, 200));
             s.playing = false; pass(60); Same("it rests when paused", s.Pace, 0); Same("no trouble", g.Lost, false); Recent.All.Clear();
         }
     }
-    public static int Run() { Songs(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
+    static void Moving() {
+        Same("on in Skylight", App.Moves("a = b\r\nanimations = on\r\n", false), true); Same("off in Skylight", App.Moves("animations = off\n", true), false);
+        Same("as in Windows", App.Moves("# windows, on or off.\nanimations = windows\n", false), false); Same("no settings", App.Moves("", true), true);
+    }
+    public static int Run() { Songs(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
 } }
 '@) -ReferencedAssemblies System, System.Core, System.Drawing, System.Web.Extensions
 [Lyr.Shapes]::Read((Join-Path $PSScriptRoot 'shapes.txt'))
