@@ -104,6 +104,17 @@ class Plugins(Case):
         logo.unlink()
         self.refused("logo.png is missing")
 
+    def test_fonts(self):
+        good = (ROOT / "plugins/desktop-lyrics/khmer.ttf").read_bytes()
+        font = self.new / "letters.ttf"
+        font.write_bytes(good)
+        self.refused("license in a file called NOTICE")
+        (self.new / "NOTICE").write_text("SIL Open Font License")
+        self.assertIn("mine", check.everything(self.root)[0])
+        for bad in (b"MZ" + good[2:], good + b"MZ12", good[:-40], good.replace(b"gasp", b"fpgm", 1), good[:12], b"", good + b"\0" * check.FONT):
+            font.write_bytes(bad)
+            self.refused("letters.ttf")
+
     def test_commands(self):
         for command in (
             None, [], "python main.py", ["python"], ["python", "-c", "1"], ["python", "other.py"], ["python", "../main.py"], ["./main.py"],

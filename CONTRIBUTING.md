@@ -36,6 +36,8 @@ one your app writes to its `plugin.json`, as people only see a ✓ then. See
 - `name`, `description`, `author`, `version` and `website` are there.
 - `logo.png` is a square PNG, from 64 to 1024 pixels.
 - Everything else is source that a person can read: no programs, archives or minified code. At most 20 files and 512 KB.
+- The one exception is a TrueType font (`.ttf`) of up to 128 KB, with its license in a file called `NOTICE`. Leave out the
+  letters you do not need, and its hinting, as that is a program.
 - If there are `settings`, Skylight can show all of them. It leaves out what is wrong without a word.
 - `start`, if it is there, is the `id` of an action. Skylight does it when the plugin is turned on and when Skylight starts.
 - Only Skylight Dock and Skylight Control have `programs`. They come from releases of Skylight itself, and
