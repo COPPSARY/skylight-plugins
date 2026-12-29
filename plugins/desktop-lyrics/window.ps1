@@ -306,7 +306,7 @@ public static class App {
         var time = t.ToString(c.DateTimeFormat.ShortTimePattern.Contains("H") ? "H:mm" : "h:mm", CultureInfo.InvariantCulture); if (time != scene.time) { scene.time = time; scene.date = t.ToString("dddd, ", c) + t.ToString(c.DateTimeFormat.MonthDayPattern, c); dirty = true; }
         var file = Path.Combine(home, "order"); if (File.Exists(file)) try { var what = File.ReadAllText(file).Trim(); File.Delete(file); if (what == "quit") Over = true; else if (what == "reset") { scene.moved.Clear(); Keep(); dirty = true; } else if (what == "open") Open(true); } catch (IOException) { }
         if (!full_) {
-            bool under, was = seen; seen = Seen(out under) && Wanted(since); if (seen && !was) dirty = true; ShowWindow(show, Hidden ? 0 : 4); ShowWindow(touch, Hidden ? 0 : 4);
+            bool under, was = seen, wanted = Wanted(since); seen = Seen(out under) && wanted; if (seen && !was) dirty = true; ShowWindow(show, Hidden ? 0 : 4); ShowWindow(touch, Hidden ? 0 : 4);
             // Win+D lifts the desktop over all windows, and this with it.
             if (under) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
         }
