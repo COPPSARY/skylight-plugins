@@ -58,8 +58,8 @@ interface IContext {
     void x51(); void x52(); void x53();
     [PreserveSig] void GenerateMips(IntPtr v);
 }
-[ComImport, Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IDxgiDevice { void x3(); void x4(); void x5(); void x6(); [PreserveSig] int GetAdapter(out IDxgiAdapter a); }
+[ComImport, Guid("77db970f-6276-48ba-ba28-070143b4392c"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IDxgiDevice { void x3(); void x4(); void x5(); void x6(); [PreserveSig] int GetAdapter(out IDxgiAdapter a); void x8(); void x9(); void x10(); void x11(); [PreserveSig] int SetMaximumFrameLatency(int n); }
 [ComImport, Guid("2411e7e1-12ac-4ccf-bd14-9798e8534dc0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IDxgiAdapter { void x3(); void x4(); void x5(); [PreserveSig] int GetParent(ref Guid id, out IFactory f); }
 [ComImport, Guid("50c83a1c-e072-4c48-87b0-3630fa36a6d0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -228,7 +228,7 @@ float4 ps(V i) : SV_Target {
 
     IDevice dev; IContext ctx; IChain chain; IComp comp; ICompTarget target; ICompVisual visual;
     IntPtr rtv, buffer, cbuf, vs, ps, layout, over, add, sampler, raster, backTex; Tex light; IntPtr lightTo; int format = 87;
-    public int W, H; public double S; public Tex Back; public bool Lost; float[] v = new float[20 * 60000]; int n;
+    public int W, H; public double S; public Tex Back; public bool Lost; float[] v = new float[20 * 30000]; int n;
     class Part { public int from, count; public IntPtr view; public bool add; }
     List<Part> parts = new List<Part>(); List<Tex> mine = new List<Tex>();
     static Guid Texture2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
@@ -241,7 +241,7 @@ float4 ps(V i) : SV_Target {
         int hr = D3D11CreateDevice(IntPtr.Zero, 1, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out level, out ctx);
         if (hr < 0) Ok(D3D11CreateDevice(IntPtr.Zero, 5, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out dev, out level, out ctx), "The graphics chip");
         if (window != IntPtr.Zero) {
-            var dxgi = (IDxgiDevice)dev; IDxgiAdapter adapter; Ok(dxgi.GetAdapter(out adapter), "GetAdapter");
+            var dxgi = (IDxgiDevice)dev; IDxgiAdapter adapter; Ok(dxgi.GetAdapter(out adapter), "GetAdapter"); dxgi.SetMaximumFrameLatency(1);
             Guid id = typeof(IFactory).GUID; IFactory factory; Ok(adapter.GetParent(ref id, out factory), "GetParent");
             var d = new ChainDesc { w = w, h = h, format = 87, samples = 1, usage = 0x20, count = 2, effect = 3, alpha = 1 };
             Ok(factory.CreateSwapChainForComposition(dev, ref d, IntPtr.Zero, out chain), "The see-through window");
@@ -282,22 +282,27 @@ float4 ps(V i) : SV_Target {
         var d = new BlendDesc { t = new[] { one, one, one, one, one, one, one, one } }; IntPtr made; Ok(dev.CreateBlendState(ref d, out made), "CreateBlendState"); return made;
     }
 
-    // Pictures. The bitmap has to be 32 bits with its colours already multiplied.
-    public Tex Upload(Bitmap b, bool mips) {
+    // Pictures. The bitmap has to be 32 bits with its colours already multiplied. Letters keep only how thick they are, a quarter of the memory.
+    public Tex Upload(Bitmap b, bool mips, bool letters) {
         var t = new Tex { w = b.Width, h = b.Height, wide = b.Width, tall = b.Height };
-        var d = new TexDesc { w = t.w, h = t.h, mips = mips ? 0 : 1, array = 1, format = 87, samples = 1, bind = mips ? 0x28 : 8, misc = mips ? 1 : 0 };
+        var d = new TexDesc { w = t.w, h = t.h, mips = mips ? 0 : 1, array = 1, format = letters ? 65 : 87, samples = 1, bind = mips ? 0x28 : 8, misc = mips ? 1 : 0 };
         Ok(dev.CreateTexture2D(ref d, IntPtr.Zero, out t.tex), "CreateTexture2D"); Ok(dev.CreateShaderResourceView(t.tex, IntPtr.Zero, out t.view), "CreateShaderResourceView");
         var l = b.LockBits(new Rectangle(0, 0, t.w, t.h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        ctx.UpdateSubresource(t.tex, 0, IntPtr.Zero, l.Scan0, l.Stride, 0); b.UnlockBits(l);
+        if (!letters) ctx.UpdateSubresource(t.tex, 0, IntPtr.Zero, l.Scan0, l.Stride, 0);
+        else {
+            var all = new byte[l.Stride * t.h]; Marshal.Copy(l.Scan0, all, 0, all.Length); for (int i = 0; i < t.w * t.h; i++) all[i] = all[i * 4 + 3];
+            var held = GCHandle.Alloc(all, GCHandleType.Pinned); try { ctx.UpdateSubresource(t.tex, 0, IntPtr.Zero, held.AddrOfPinnedObject(), t.w, 0); } finally { held.Free(); }
+        }
+        b.UnlockBits(l);
         if (mips) ctx.GenerateMips(t.view);
         mine.Add(t); return t;
     }
     public void Drop(Tex t) { if (t == null || !mine.Remove(t)) return; Marshal.Release(t.view); Marshal.Release(t.tex); }
     // Draws with GDI+ into a picture of w by h units, k dots to a unit.
-    public Tex Paint(double w, double h, double k, bool mips, Action<Graphics> draw) {
+    public Tex Paint(double w, double h, double k, bool letters, Action<Graphics> draw) {
         using (var b = new Bitmap(Math.Max(1, Math.Min(4096, (int)Math.Ceiling(w * k))), Math.Max(1, Math.Min(4096, (int)Math.Ceiling(h * k))), PixelFormat.Format32bppPArgb)) {
             using (var g = Graphics.FromImage(b)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; g.ScaleTransform((float)k, (float)k); draw(g); }
-            var t = Upload(b, mips); t.wide = b.Width / k; t.tall = b.Height / k; return t;
+            var t = Upload(b, true, letters); t.wide = b.Width / k; t.tall = b.Height / k; return t;
         }
     }
     // The same, but soft, for shadows below letters.
@@ -308,7 +313,7 @@ float4 ps(V i) : SV_Target {
             var all = new byte[l.Stride * b.Height]; Marshal.Copy(l.Scan0, all, 0, all.Length);
             for (int turn = 0; turn < 2; turn++) { Blur(all, b.Width, b.Height, 4, l.Stride, far); Blur(all, b.Height, b.Width, l.Stride, 4, far); }
             Marshal.Copy(all, 0, l.Scan0, all.Length); b.UnlockBits(l);
-            var t = Upload(b, true); t.wide = b.Width / k; t.tall = b.Height / k; return t;
+            var t = Upload(b, true, true); t.wide = b.Width / k; t.tall = b.Height / k; return t;
         }
     }
     static void Blur(byte[] all, int n, int lines, int step, int next, int far) {
@@ -364,7 +369,7 @@ float4 ps(V i) : SV_Target {
         Batch(t, from);
     }
     public void Light(Mat m, double w, double h) { if (LightOn > 0) Ready(m, light, 0, 0, w, h, 1); }
-    public double LightOn, Thick, Time;
+    public double LightOn, Thick, Time, Waited;
 
     static void Four(float[] to, int at, Col c) { to[at] = c.r; to[at + 1] = c.g; to[at + 2] = c.b; to[at + 3] = 1; }
     public void Begin() { n = 0; parts.Clear(); Add = false; Alpha = 1; }
@@ -382,7 +387,7 @@ float4 ps(V i) : SV_Target {
         var whole = new Viewport { w = W, h = H, far = 1 }; ctx.OMSetRenderTargets(1, ref rtv, IntPtr.Zero); ctx.RSSetViewports(1, ref whole); ctx.ClearRenderTargetView(rtv, None);
         views[1] = Back == null ? IntPtr.Zero : Back.view;
         foreach (var p in parts) { views[0] = p.view; ctx.PSSetShaderResources(0, 2, views); ctx.OMSetBlendState(p.add ? add : over, IntPtr.Zero, 0xffffffff); ctx.Draw(p.count, p.from); }
-        if (chain != null && chain.Present(every, 0) < 0) Lost = true;
+        var wait = System.Diagnostics.Stopwatch.StartNew(); if (chain != null && chain.Present(every, 0) < 0) Lost = true; Waited += wait.Elapsed.TotalMilliseconds;
     }
     // What was drawn last, for the tests.
     public Bitmap Shot() {

@@ -96,7 +96,7 @@ public class Scene {
     }
     Tex Cover(Song s) {
         if (s.cover == null) return null;
-        return Keep("cover|" + s.coverKey + s.Key, () => g.Paint(224, 232, S * 1.5, true, to => {
+        return Keep("cover|" + s.coverKey + s.Key, () => g.Paint(224, 232, S * 1.5, false, to => {
             to.InterpolationMode = InterpolationMode.HighQualityBicubic; double k = Math.Max(224.0 / s.cover.Width, 232.0 / s.cover.Height), w = s.cover.Width * k, h = s.cover.Height * k;
             using (var all = new System.Drawing.Imaging.ImageAttributes()) { all.SetWrapMode(WrapMode.TileFlipXY); to.DrawImage(s.cover, new[] { new PointF((float)(112 - w / 2), (float)(116 - h / 2)), new PointF((float)(112 + w / 2), (float)(116 - h / 2)), new PointF((float)(112 - w / 2), (float)(116 + h / 2)) }, new RectangleF(0, 0, s.cover.Width, s.cover.Height), GraphicsUnit.Pixel, all); }
         }), t => new[] { t });

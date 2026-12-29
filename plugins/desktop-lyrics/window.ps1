@@ -71,7 +71,14 @@ public static class App {
     [DllImport("user32")] static extern bool CloseDesktop(IntPtr d);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(uint what, uint n, StringBuilder s, uint f);
     [DllImport("user32")] static extern bool SystemParametersInfoW(uint what, uint n, out int v, uint f);
+    [DllImport("winmm")] static extern uint timeBeginPeriod(uint ms);
     [DllImport("kernel32")] static extern uint SetThreadExecutionState(uint s);
+    [DllImport("gdi32", CharSet = CharSet.Unicode)] static extern IntPtr CreateDCW(string d, string n, IntPtr o, IntPtr m);
+    [DllImport("gdi32")] static extern int GetDeviceCaps(IntPtr dc, int what);
+    [DllImport("gdi32")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr h, uint how);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr m, ref Info i);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Info { public int size; public Rect all, work; public uint flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string name; }
     static readonly IntPtr Top = (IntPtr)(-1), NotTop = (IntPtr)(-2), Bottom = (IntPtr)1;
 
     static IntPtr show, touch; static Proc proc; static Gpu gpu; static Scene scene; static Rect screen; static string home; static bool free; static readonly Stopwatch watch = Stopwatch.StartNew();
@@ -162,9 +169,13 @@ public static class App {
         touch = CreateWindowExW(0x80000 | 0x80 | 0x08000000, "SkylightLyrics", "Desktop lyrics input", 0x80000000, screen.l, screen.t, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         if (show == IntPtr.Zero || touch == IntPtr.Zero) throw new Exception("Windows made no window"); SetLayeredWindowAttributes(touch, 0, 1, 2);
         gpu = new Gpu(show, w, h); scene = new Scene(gpu); if (old != null) { scene.look = old.look; scene.moved = old.moved; scene.song = old.song; scene.playing = old.playing; scene.clock = old.clock; scene.volume = old.volume; scene.muted = old.muted; }
+        // A fast screen is not drawn on each time: 60 times a second is smooth, and it is on all day.
+        var i = new Info { size = Marshal.SizeOf(typeof(Info)) }; GetMonitorInfoW(MonitorFromWindow(show, 2), ref i); var dc = CreateDCW(i.name, null, IntPtr.Zero, IntPtr.Zero); int beats = dc == IntPtr.Zero ? 60 : GetDeviceCaps(dc, 116); if (dc != IntPtr.Zero) DeleteDC(dc);
+        every = Math.Max(1, Math.Min(2, (int)Math.Round(beats / 60.0)));
         Region(true); Low(); ShowWindow(show, 4); ShowWindow(touch, 4); dirty = true; slow = -9999;
     }
-    static void Order_(IntPtr after) { SetWindowPos(show, after, 0, 0, 0, 0, 0x13); SetWindowPos(touch, after, 0, 0, 0, 0, 0x13); if (after == Top) SetWindowPos(touch, Top, 0, 0, 0, 0, 0x13); }
+    // From the background a program may only lift the newest of its windows, but others may be put right behind that one.
+    static void Lift() { SetWindowPos(touch, Top, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); }
     static bool raised;
     // Right above the desktop. The one that is clicked has to be the upper one.
     static void Low() { raised = false; SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(touch, Bottom, 0, 0, 0, 0, 0x13); SetWindowPos(show, Bottom, 0, 0, 0, 0, 0x13); }
@@ -178,10 +189,10 @@ public static class App {
         SetWindowRgn(touch, all, false);
     }
 
-    static bool full_;
+    static bool full_; static int every = 1;
     public static void Open(bool on) {
         if (on == scene.full || on && scene.song == null) return; scene.Open(on); stirred = Now; dirty = true; down = null;
-        if (on) { full_ = true; closing = false; seen = true; Order_(Top); Region(true); had = false; SetForegroundWindow(touch); RegisterHotKey(touch, 1, 0x4000, 0x1B); SetThreadExecutionState(0x80000002); }
+        if (on) { full_ = true; closing = false; seen = true; Lift(); Region(true); had = false; SetForegroundWindow(touch); RegisterHotKey(touch, 1, 0x4000, 0x1B); SetThreadExecutionState(0x80000002); }
         else { closing = true; closed = Now; UnregisterHotKey(touch, 1); SetThreadExecutionState(0x80000000); }
     }
 
@@ -259,7 +270,7 @@ public static class App {
             using (var from = new MemoryStream(File.ReadAllBytes(file))) using (var pic = new Bitmap(from)) using (var big = new Bitmap(gpu.W, gpu.H, PixelFormat.Format32bppPArgb)) using (var tiny = new Bitmap(32, 18, PixelFormat.Format32bppPArgb)) {
                 double k = Math.Max(gpu.W / (double)pic.Width, gpu.H / (double)pic.Height), w = pic.Width * k, h = pic.Height * k;
                 using (var g = Graphics.FromImage(big)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(pic, (float)(gpu.W - w) / 2, (float)(gpu.H - h) / 2, (float)w, (float)h); }
-                using (var g = Graphics.FromImage(tiny)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(big, new Rectangle(0, 0, 32, 18)); } scene.wall = gpu.Upload(big, false); gpu.Back = gpu.Upload(tiny, false);
+                using (var g = Graphics.FromImage(tiny)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(big, new Rectangle(0, 0, 32, 18)); } scene.wall = gpu.Upload(big, false, false); gpu.Back = gpu.Upload(tiny, false, false);
             }
         } catch (Exception e) { Log(e); }
     }
@@ -270,7 +281,7 @@ public static class App {
         if (!full_) {
             bool under, was = seen; seen = Seen(out under) && Wanted(since); if (seen && !was) dirty = true; ShowWindow(show, Hidden ? 0 : 4); ShowWindow(touch, Hidden ? 0 : 4);
             // Win+D lifts the desktop over all windows, and this with it.
-            if (under) { raised = true; Order_(Top); SetWindowPos(show, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
+            if (under) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
         }
         if (Now - slow > 2000) { slow = Now; if (seen) { Wall(); double v = scene.volume; bool m = scene.muted; if (!scene.knob) Loud.Read(scene); if (v != scene.volume || m != scene.muted) dirty = true; } int moves; if (SystemParametersInfoW(0x1042, 0, out moves, 0)) Ani.Calm = moves == 0; }
     }
@@ -290,7 +301,7 @@ public static class App {
         home = folder; free = alone; Directory.CreateDirectory(home); SetThreadDpiAwarenessContext((IntPtr)(-4)); proc = Heard; var c = new Class { proc = proc, name = "SkylightLyrics" }; RegisterClassW(ref c);
         Recent.Load(home); screenWanted = Of(Read("settings.json"), "screen", "main"); kept = Read("state.json") ?? kept; styleSeen = Of<string>(kept, "styleSeen", null); placeSeen = Of<string>(kept, "placeSeen", null); Build(); scene.look.style = Math.Max(0, Math.Min(2, Of(kept, "style", 0)));
         object where; if (kept.TryGetValue("moved", out where) && where is Dictionary<string, object>) foreach (var m in (Dictionary<string, object>)where) try { var p = (object[])m.Value; scene.moved[m.Key] = new PointF(Convert.ToSingle(p[0]), Convert.ToSingle(p[1])); } catch (Exception) { }
-        Tell(); int trouble = 0;
+        Tell(); int trouble = 0; double due = 0; timeBeginPeriod(1);
         while (!Over) {
             Msg m; while (PeekMessageW(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessageW(ref m); }
             try {
@@ -303,7 +314,9 @@ public static class App {
                 }
                 if (scene.full && !scene.quiet && Now - stirred > 2200 && (scene.hover == "back" || scene.hover == "")) { scene.quiet = true; SetCursor(IntPtr.Zero); dirty = true; }
                 if (dirty || scene.Pace > 0) {
-                    int pace = dirty ? 2 : scene.Pace; dirty = false; double began = Now; scene.Draw(Now, 3 - pace); Region(false); Frames++; double took = Now - began; Busy += took; if (took < 4) Thread.Sleep(pace == 2 ? 8 : 24);
+                    int pace = dirty ? 2 : scene.Pace; dirty = false; double began = Now; double idle = gpu.Waited; scene.Draw(Now, pace == 2 ? every : every * 2); Region(false); Frames++; double took = Now - began; Busy += took - (gpu.Waited - idle);
+                    // Not every screen makes it wait, so it keeps the pace by itself too.
+                    double least = pace == 2 ? 15 : 31; due = Math.Max(due + least, began); double left = due + least - Now; if (left >= 1) Thread.Sleep((int)Math.Min(left, least));
                 } else MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 60, 0x4ff, 4);
                 trouble = 0;
             } catch (Exception e) { Log(e); if (++trouble > 5) throw; lost = true; Thread.Sleep(500 * trouble); }
