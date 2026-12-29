@@ -32,13 +32,17 @@ SHELLS = {
     "sh", "bash", "zsh", "dash", "fish", "env", "osascript", "open", "python", "python3", "pythonw", "py", "node",
     "perl", "ruby", "curl", "wget", "msiexec", "certutil", "forfiles", "schtasks", "sudo",
 }
+# The only ones with programs, and where their releases are. Skylight knows the same two, and takes no others.
+PROGRAMS = {"skylight-dock": "COPPSARY/skylight", "skylight-control": "COPPSARY/skylight-control"}
+LARGE = 32 * 1024 * 1024
 BOTH = {"kind", "updates", "github", "systems", "skylight", "license", "needs"}
 APP = {"name", "description", "author", "website", "command"}
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)
-# What the user can set, and what each kind may say besides its id, type and label.
+# What the user can set, and what each kind may say besides what all of them may.
+ALL = {"id", "type", "label", "note", "group", "when"}
 SETTINGS = {
-    "switch": {"note", "default"}, "choice": {"options", "default"}, "number": {"min", "max", "unit", "default"},
-    "text": {"note", "hint", "default"}, "secret": {"note", "hint"}, "button": {"note"},
+    "switch": {"default"}, "choice": {"options", "default"}, "number": {"min", "max", "unit", "default"},
+    "text": {"hint", "default"}, "secret": {"hint"}, "button": set(),
 }
 ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
@@ -179,9 +183,9 @@ def settings(v):
         id_, kind = one.get("id"), one.get("type")
         need(isinstance(id_, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", id_), "The id of a setting may have only letters, digits, - and _")
         need(isinstance(kind, str) and kind in SETTINGS, f"The setting {id_} needs a type: {', '.join(SETTINGS)}")
-        unknown = set(one) - {"id", "type", "label"} - SETTINGS[kind]
+        unknown = set(one) - ALL - SETTINGS[kind]
         need(not unknown, f"The setting {id_} has something that a {kind} does not have: {', '.join(sorted(unknown))}")
-        for what, most in {"label": 40, "note": 90, "hint": 40}.items():
+        for what, most in {"label": 40, "note": 90, "hint": 40, "group": 40}.items():
             if what in one or what == "label":
                 words(one.get(what), f"The {what} of the setting {id_}", most)
         for name in (("id", id_), ("label", one["label"])):
@@ -208,6 +212,10 @@ def settings(v):
             need(first is None or isinstance(first, bool), f"The default of the setting {id_} has to be true or false")
         elif kind == "text":
             need(first is None or isinstance(first, str) and len(first) <= 400, f"The default of the setting {id_} has to be a text")
+    for one in v:
+        when = one.get("when")
+        good = when is None or isinstance(when, dict) and set(when) == {"id", "is"} and when["id"] != one["id"]
+        need(good and (when is None or any(o["id"] == when["id"] for o in v)), f"when of the setting {one['id']} has to name another setting and what it is")
 
 
 def listing(v, app):
@@ -228,6 +236,25 @@ def listing(v, app):
     return systems, needs
 
 
+def programs(id_, v):
+    """The programs of our own plugins. They are not here, but in a release."""
+    if v is None:
+        return []
+    need(id_ in PROGRAMS, "Only Skylight's own plugins have programs")
+    need(isinstance(v, list) and 0 < len(v) <= 3, "programs has to be a list of 1 to 3")
+    for one in v:
+        need(isinstance(one, dict) and set(one) == {"path", "size", "sha256", "from"}, "Each of the programs has path, size, sha256 and from")
+        path = one["path"]
+        need(isinstance(path, str) and PART.fullmatch(path) and path.endswith(".exe"), "A program has to be an .exe")
+        need(type(one["size"]) is int and 0 < one["size"] <= LARGE, f"{path} is too large")
+        need(re.fullmatch(r"[0-9a-f]{64}", str(one["sha256"])), f"{path} needs its sha256")
+        place = rf"https://github\.com/{re.escape(PROGRAMS[id_])}/releases/download/v\d+\.\d+\.\d+/{re.escape(path)}"
+        need(re.fullmatch(place, str(one["from"])), f"{path} has to come from a release of {PROGRAMS[id_]}")
+    need(len({one["path"].lower() for one in v}) == len(v), "A program is there twice")
+    need(len({one["from"].split("/")[-2] for one in v}) == 1, "All programs have to be from the same release")
+    return v
+
+
 def plugin(folder):
     """One plugin as the list has it, or what is wrong with it."""
     need(ID.fullmatch(folder.name) and len(folder.name) <= 40 and not RESERVED.fullmatch(folder.name),
@@ -236,7 +263,9 @@ def plugin(folder):
     about = object_(folder, "listing.json")
     need(about.get("kind") in ("folder", "app"), 'kind has to be "folder" or "app"')
     app = about["kind"] == "app"
+    brought = programs(folder.name, about.pop("programs", None))
     systems, needs = listing(about, app)
+    need(not brought or not app and systems == ["windows"], "Programs are for a folder plugin for Windows")
     if app:
         need(set(found) == {"listing.json", "logo.png"}, "An app has only listing.json and logo.png here")
         said, command = details(about), commands(about, systems)
@@ -252,7 +281,11 @@ def plugin(folder):
         need(isinstance(every, int) and not isinstance(every, bool) and 5 <= every <= 86400, "interval has to be from 5 to 86400")
         if "settings" in own:
             settings(own["settings"])
+        need("start" not in own or isinstance(own["start"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", own["start"]),
+             "start has to be the id of an action, of letters, digits, - and _")
         for one in command.values():
+            if one[0] in {b["path"] for b in brought}:
+                continue
             kinds = STARTERS.get(one[0])
             need(kinds, f"command has to start with one of {', '.join(STARTERS)}")
             good = len(one) > 1 and one[1] in found and Path(one[1]).suffix in kinds
@@ -263,6 +296,7 @@ def plugin(folder):
         "id": folder.name, "kind": about["kind"], **said, "command": command, "systems": systems, "needs": needs,
         "skylight": about["skylight"], "updates": about["updates"], "license": about["license"], "github": about["github"],
         "files": [{"path": p, "size": len(d), "sha256": hashlib.sha256(d).hexdigest()} for p, d in sent.items()],
+        **({"programs": brought} if brought else {}),
     }
 
 
@@ -320,9 +354,13 @@ def compare(root, before, good, bad, by):
             continue
         if was["github"] != by:
             tell.append(f"{id_} belongs to {was['github']}, not to {by}. Ask them first.")
-        if now["kind"] != was["kind"]:
+        for one in now.get("programs", []):
+            if one not in was.get("programs", []):
+                tell.append(f"{id_} has a new program: {one['from']}")
+        # Skylight's own may change, as it knows them by their id.
+        if now["kind"] != was["kind"] and id_ not in PROGRAMS:
             bad[id_] = "An app cannot become a folder plugin with the same id, nor the other way round"
-        elif now["kind"] == "folder" and now["files"] != was["files"] and numbers(now["version"]) <= numbers(was["version"]):
+        elif now["kind"] == was["kind"] == "folder" and (now["files"], now.get("programs")) != (was["files"], was.get("programs")) and numbers(now["version"]) <= numbers(was["version"]):
             bad[id_] = f"It changed, so its version has to be higher than {was['version']}"
         if now["command"] != was["command"]:
             tell.append(f"{id_} has a new command: {json.dumps(now['command'])}")
