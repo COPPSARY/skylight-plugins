@@ -43,8 +43,10 @@ class Case(unittest.TestCase):
         shutil.rmtree(self.new)
         self.new.mkdir()
         shutil.copy(ROOT / "template/logo.png", self.new)
-        shutil.copy(ROOT / "plugins/skylight-control/listing.json", self.new)
-        self.change("listing.json", command=command)
+        shutil.copy(ROOT / "template/listing.json", self.new)
+        self.change("listing.json", kind="app", updates="own", systems=["windows"], needs=None,
+                    name="My app", description="An app with a card", author="Your name",
+                    website="https://example.com", command=command)
 
 
 class Plugins(Case):
