@@ -299,14 +299,14 @@ public static class App {
         if (Is(w.to) && w.step != "ask") { if (playing || w.step == "steps") { End(true); return; } if (since > 900 && !w.again) { w.again = true; Ask("resume"); } if (since > 4000) End(true); return; }
         if (w.step == "ask") {
             if (w.to.id != null) { Look(w); w.opened = Start("spotify:track:" + w.to.id); Step(w, "opened"); } else if (w.again || since > 7000) Steps(w);
-        } else if (w.step == "opened") { if (since > 4500) Steps(w); }
+        } else if (w.step == "opened") { if (since > 3500) Steps(w); }
         else if (now == null || shuffled) End(false);
         else if (now.title != w.was) { int at = Scene.At(now.list ?? new Album(), now); if (now.list == null && since < 3000) return; if (at != w.next) { End(false); return; } Steps(w); }
         // The first step back only goes to the start of the song.
         else if (since > 2500) { if (w.again) End(false); else { w.again = true; w.since = Now; Ask(w.next < Scene.At(now.list, now) ? "prev" : "next"); } }
     }
     static void Steps(Way w) {
-        var list = now == null ? null : now.list; int at = list == null || !list.real || shuffled ? -1 : Scene.At(list, now), to = at < 0 ? -1 : list.rows.IndexOf(w.to); if (at < 0 || to < 0) { End(false); return; }
+        var list = now == null ? null : now.list; int at = list == null || !list.real || shuffled ? -1 : Scene.At(list, now), to = at < 0 ? -1 : list.rows.FindIndex(r => r == w.to || Lyrics.Same(r.title, w.to.title, w.to.by)); if (at < 0 || to < 0) { End(false); return; }
         Step(w, "steps"); w.was = now.title; w.next = at + Math.Sign(to - at); Ask(to > at ? "next" : "prev");
     }
     // Spotify comes to the front with it. It goes back to where it was, so that the desktop stays in sight.
