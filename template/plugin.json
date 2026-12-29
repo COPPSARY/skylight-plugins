@@ -9,5 +9,8 @@
     "macos": ["python3", "main.py"],
     "linux": ["python3", "main.py"]
   },
-  "interval": 60
+  "interval": 60,
+  "settings": [
+    { "id": "size", "type": "choice", "label": "Size", "options": ["Small", "Large"], "default": "Small" }
+  ]
 }

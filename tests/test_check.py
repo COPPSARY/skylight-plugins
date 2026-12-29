@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import check  # noqa: E402
+import release  # noqa: E402
 
 
 class Case(unittest.TestCase):
@@ -42,8 +43,10 @@ class Case(unittest.TestCase):
         shutil.rmtree(self.new)
         self.new.mkdir()
         shutil.copy(ROOT / "template/logo.png", self.new)
-        shutil.copy(ROOT / "plugins/skylight-control/listing.json", self.new)
-        self.change("listing.json", command=command)
+        shutil.copy(ROOT / "template/listing.json", self.new)
+        self.change("listing.json", kind="app", updates="own", systems=["windows"], needs=None,
+                    name="My app", description="An app with a card", author="Your name",
+                    website="https://example.com", command=command)
 
 
 class Plugins(Case):
@@ -138,9 +141,9 @@ class Plugins(Case):
 
     def test_settings(self):
         good = [
-            {"id": "a", "type": "switch", "label": "A", "default": True, "note": "More"},
+            {"id": "a", "type": "switch", "label": "A", "default": True, "note": "More", "group": "First"},
             {"id": "b", "type": "choice", "label": "B", "options": ["x", {"id": "y", "label": "Why"}], "default": "y"},
-            {"id": "c", "type": "number", "label": "C", "min": 1, "max": 5, "unit": " s", "default": 2},
+            {"id": "c", "type": "number", "label": "C", "min": 1, "max": 5, "unit": " s", "default": 2, "note": "Long", "when": {"id": "b", "is": ["x", "y"]}},
             {"id": "d", "type": "text", "label": "D", "hint": "Name"}, {"id": "e", "type": "secret", "label": "E"}, {"id": "f", "type": "button", "label": "F"},
         ]
         self.change("plugin.json", settings=good)
@@ -155,12 +158,21 @@ class Plugins(Case):
             ({"default": "known", "type": "secret"}, "does not have: default"), ({"type": "choice"}, "needs options"),
             ({"type": "choice", "options": ["a", "a"]}, "twice"), ({"type": "choice", "options": ["a"], "default": "b"}, "none of its options"),
             ({"type": "number", "min": 5, "max": 5}, "min below max"), ({"type": "number", "default": 101}, "from 0 to 100"), ({"default": 1}, "true or false"),
+            ({"when": {"id": "a", "is": True}}, "another setting"), ({"when": {"id": "z", "is": 1}}, "another setting"), ({"when": "a"}, "another setting"),
         ):
             with self.subTest(change):
                 self.change("plugin.json", settings=[{"id": "a", "type": "switch", "label": "A", **change}])
                 self.refused(why)
         self.change("plugin.json", settings=[good[0], {**good[3], "label": "A"}])
         self.refused("same label")
+
+    def test_start(self):
+        self.change("plugin.json", start="begin")
+        self.assertEqual(check.everything(self.root)[1], {})
+        for bad in ("", "a b", 5, ["begin"], "x" * 41):
+            with self.subTest(bad):
+                self.change("plugin.json", start=bad)
+                self.refused("start has to be")
 
     def test_apps(self):
         for command in (["app.exe"], ["C:/Windows/System32/cmd.exe", "/c", "x"], ["../../PowerShell.exe"], ["/usr/bin/env", "x"]):
@@ -171,6 +183,40 @@ class Plugins(Case):
         self.assertEqual(check.everything(self.root)[1], {})
         (self.new / "main.py").write_text("")
         self.refused("only listing.json and logo.png")
+
+    def own(self, **what):
+        """The dock, as release.py writes it."""
+        to = self.root / "plugins/skylight-dock"
+        shutil.rmtree(to, True)
+        self.copy(self.root, "skylight-dock")
+        (to / "main.py").unlink()
+        self.change("plugin.json", to, name="Skylight Dock", command=["skylight-dock.exe"])
+        assets = [{"name": "skylight-dock.exe", "size": 2000000, "digest": "sha256:" + "a" * 64}]
+        programs = release.listed(assets, ["skylight-dock.exe"], "COPPSARY/skylight", "v0.9.0")
+        self.change("listing.json", to, kind="folder", updates="skylight", systems=["windows"], needs=None, programs=[{**programs[0], **what}])
+        return to
+
+    def test_our_own_programs(self):
+        self.own()
+        good, bad = check.everything(self.root)
+        self.assertEqual(bad, {})
+        self.assertEqual(good["skylight-dock"]["programs"][0]["from"], "https://github.com/COPPSARY/skylight/releases/download/v0.9.0/skylight-dock.exe")
+        self.assertNotIn("programs", good["mine"])
+        at = "https://github.com/COPPSARY/skylight/releases/download/v0.9.0/"
+        for what in (
+            {"from": at.replace("COPPSARY", "other") + "skylight-dock.exe"}, {"from": at + "x.exe"}, {"from": at.replace("skylight/", "skylight-control/") + "skylight-dock.exe"},
+            {"from": at.replace("v0.9.0", "latest") + "skylight-dock.exe"}, {"sha256": "a"}, {"size": 99999999}, {"size": 0}, {"path": "../a.exe"}, {"path": "a.dll"},
+        ):
+            with self.subTest(what):
+                self.own(**what)
+                self.assertIn("skylight-dock", check.everything(self.root)[1])
+        programs = json.loads((self.own() / "listing.json").read_text("utf-8"))["programs"]
+        self.change("listing.json", programs=programs)
+        self.refused("Only Skylight's own")
+
+    def test_the_version_is_that_of_the_release(self):
+        new = json.loads(release.manifest(b'{"name": "N", "description": "D", "author": "A", "command": ["x"]}', "1.2.3", "a/b"))
+        self.assertEqual((new["version"], new["website"], new["command"]), ("1.2.3", "https://github.com/a/b", ["x"]))
 
 
 class Changes(Case):
