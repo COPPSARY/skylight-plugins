@@ -1,0 +1,133 @@
+{
+  "name": "Desktop lyrics",
+  "description": "The words of the song that plays, on your desktop or the whole screen",
+  "author": "PromSereyreaksa",
+  "version": "0.1",
+  "website": "https://github.com/COPPSARY/skylight-plugins",
+  "command": {
+    "windows": [
+      "python",
+      "main.py"
+    ]
+  },
+  "interval": 15,
+  "settings": [
+    {
+      "id": "show",
+      "type": "button",
+      "label": "Show the lyrics on the desktop",
+      "note": "They are behind your windows, like a wallpaper"
+    },
+    {
+      "id": "quit",
+      "type": "button",
+      "label": "Hide the lyrics"
+    },
+    {
+      "id": "style",
+      "type": "choice",
+      "label": "Lyrics style",
+      "options": [
+        {
+          "id": "ball",
+          "label": "Flying words"
+        },
+        {
+          "id": "white",
+          "label": "Plain, white"
+        },
+        {
+          "id": "green",
+          "label": "Plain, green"
+        }
+      ],
+      "default": "ball"
+    },
+    {
+      "id": "place",
+      "type": "choice",
+      "label": "Where it is",
+      "options": [
+        {
+          "id": "left",
+          "label": "Left"
+        },
+        {
+          "id": "middle",
+          "label": "Middle"
+        },
+        {
+          "id": "right",
+          "label": "Right"
+        }
+      ],
+      "default": "middle"
+    },
+    {
+      "id": "reset",
+      "type": "button",
+      "label": "Put everything back",
+      "note": "You can drag each part anywhere on the desktop. This undoes that"
+    },
+    {
+      "id": "screen",
+      "type": "choice",
+      "label": "Screen",
+      "options": [
+        {
+          "id": "main",
+          "label": "The main one"
+        },
+        {
+          "id": "second",
+          "label": "The second one"
+        },
+        {
+          "id": "third",
+          "label": "The third one"
+        }
+      ],
+      "default": "main"
+    },
+    {
+      "id": "clock",
+      "type": "switch",
+      "label": "Clock and date",
+      "default": true
+    },
+    {
+      "id": "list",
+      "type": "switch",
+      "label": "Recently played",
+      "default": true
+    },
+    {
+      "id": "bar",
+      "type": "switch",
+      "label": "Player",
+      "note": "On the whole screen it always comes up when you move the mouse",
+      "default": true
+    },
+    {
+      "id": "glow",
+      "type": "switch",
+      "label": "Light along the edge",
+      "default": true
+    },
+    {
+      "id": "dark",
+      "type": "number",
+      "label": "Darken the wallpaper",
+      "min": 0,
+      "max": 80,
+      "unit": " %",
+      "default": 45
+    },
+    {
+      "id": "start",
+      "type": "switch",
+      "label": "Turn on when I sign in",
+      "default": false
+    }
+  ]
+}
