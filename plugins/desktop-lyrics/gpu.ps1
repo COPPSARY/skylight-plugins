@@ -3,7 +3,7 @@
 @'
 namespace Lyr {
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.Drawing.Imaging;
-using System.Globalization; using System.IO; using System.Runtime.InteropServices; using System.Text;
+using System.Globalization; using System.IO; using System.Linq; using System.Runtime.InteropServices; using System.Text;
 
 // Each lists the functions of Windows in their order. Those that are not used are only counted: x3 is the one at place 3.
 [ComImport, Guid("db6f6ddb-ac77-4e88-8253-819df9bbf140"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -146,14 +146,15 @@ public class Shapes {
         }
         if (last != null) last.path = more.ToString();
     }
-    public static void Add(GraphicsPath to, string path, float dx, float dy) {
-        int i = 0; PointF at = new PointF(), start = at;
+    // steps: each point is counted from the last one, as in the file.
+    public static void Add(GraphicsPath to, string path, float dx, float dy, bool steps) {
+        int i = 0; PointF at = steps ? new PointF(dx, dy) : new PointF(), start = at;
         Func<float> num = () => {
             while (i < path.Length && path[i] == ' ') i++;
             int from = i; while (i < path.Length && (path[i] == '-' || path[i] == '.' || char.IsDigit(path[i]))) i++;
             return float.Parse(path.Substring(from, i - from), CultureInfo.InvariantCulture);
         };
-        Func<PointF> point = () => { float x = num(); return new PointF(x + dx, num() + dy); };
+        Func<PointF> point = () => { float x = num(), y = num(); return steps ? new PointF(at.X + x, at.Y + y) : new PointF(x + dx, y + dy); };
         while (i < path.Length) {
             char c = path[i++];
             if (c == 'M') { at = start = point(); to.StartFigure(); }
@@ -168,7 +169,7 @@ public class Shapes {
         var path = new GraphicsPath(FillMode.Winding); Dictionary<char, One> all; bool own = All.TryGetValue(set, out all);
         if (own) foreach (char c in word) if (!all.ContainsKey(c)) own = false;
         wide = 0;
-        if (own) { foreach (char c in word) { Add(path, all[c].path, wide, 0); wide += all[c].wide + between; } wide -= between; return path; }
+        if (own) { foreach (char c in word) { Add(path, all[c].path, wide, 0, true); wide += all[c].wide + between; } wide -= between; return path; }
         bool plain = set == "plain"; var kind = plain ? FontStyle.Regular : FontStyle.Bold;
         using (var family = new FontFamily(plain ? "Arial" : "Segoe UI")) {
             var how = new StringFormat(StringFormat.GenericTypographic); how.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
@@ -327,20 +328,22 @@ float4 ps(V i) : SV_Target {
 
     // One corner. Places are in units of the design, 1080 of them to the height of the screen.
     void Corner(double X, double Y, double Z, double u, double w, double sx, double sy, float[] c, float[] d, float kind, float p, float q, float r) {
-        if (n + 20 > v.Length) return;
         v[n++] = (float)(X * 2 * S / W - Z); v[n++] = (float)(Z - Y * 2 * S / H); v[n++] = 0; v[n++] = (float)Z;
         v[n++] = (float)u; v[n++] = (float)w; v[n++] = (float)sx; v[n++] = (float)sy;
         for (int i = 0; i < 4; i++) v[n++] = c[i]; for (int i = 0; i < 4; i++) v[n++] = d[i];
         v[n++] = kind; v[n++] = p; v[n++] = q; v[n++] = r;
     }
+    // Whether there is room for so many corners. Room for the light is always kept, as it comes last.
+    bool Room(int corners, bool last) { return n + (corners + (last ? 0 : 6)) * 20 <= v.Length; }
     void Batch(Tex t, int from) {
+        if (n == from) return;
         IntPtr view = t == null ? IntPtr.Zero : t.view; var last = parts.Count > 0 ? parts[parts.Count - 1] : null; int count = (n - from) / 20;
         if (last != null && last.view == view && last.add == Add) last.count += count; else parts.Add(new Part { from = from / 20, count = count, view = view, add = Add });
     }
     float[] Pre(Col c, double a) { a *= Alpha; return new[] { (float)(c.r * a), (float)(c.g * a), (float)(c.b * a), (float)a }; }
 
     void Quad(Mat m, double x, double y, double w, double h, double grow, bool local, Tex t, float[] c, float[] d, float kind, float p, float q, float r) {
-        int from = n; double[] X = new double[4], Y = new double[4], Z = new double[4];
+        if (!Room(6, kind == 4)) return; int from = n; double[] X = new double[4], Y = new double[4], Z = new double[4];
         for (int i = 0; i < 4; i++) { m.At(x + (i % 2 == 0 ? -grow : w + grow), y + (i < 2 ? -grow : h + grow), out X[i], out Y[i], out Z[i]); if (Z[i] < .02) return; }
         foreach (int i in new[] { 0, 1, 2, 2, 1, 3 }) {
             double u = i % 2, w_ = i < 2 ? 0 : 1; if (local) { u = (u * 2 - 1) * (w / 2 + grow); w_ = (w_ * 2 - 1) * (h / 2 + grow); }
@@ -361,7 +364,7 @@ float4 ps(V i) : SV_Target {
     public void Shadow(Mat m, double x, double y, double w, double h, double r, double soft, double a) { Quad(m, x, y, w, h, soft, true, null, Pre(new Col(0, 0, 0), a), None, 3, (float)r, (float)soft, 0); }
     // Letters on a bent sheet of nx by ny pieces. place gives where each point of it is.
     public void Bent(Mat m, Tex t, int nx, int ny, Func<double, double, PointF> place, Col c, double a) {
-        int from = n; var pre = Pre(c, a); var X = new double[(nx + 1) * (ny + 1)]; var Y = new double[X.Length]; var Z = new double[X.Length];
+        if (!Room(nx * ny * 6, false)) return; int from = n; var pre = Pre(c, a); var X = new double[(nx + 1) * (ny + 1)]; var Y = new double[X.Length]; var Z = new double[X.Length];
         for (int i = 0; i < X.Length; i++) { var p = place(i % (nx + 1) / (double)nx, i / (nx + 1) / (double)ny); m.At(p.X, p.Y, out X[i], out Y[i], out Z[i]); if (Z[i] < .02) return; }
         for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) foreach (int k in new[] { 0, 1, 2, 2, 1, 3 }) {
             int gx = i + k % 2, gy = j + k / 2, at = gy * (nx + 1) + gx; Corner(X[at], Y[at], Z[at], gx / (double)nx, gy / (double)ny, 0, 0, pre, None, 0, 0, 0, 0);
@@ -378,7 +381,7 @@ float4 ps(V i) : SV_Target {
         Mapped m; var k = new float[20]; k[0] = W; k[1] = H; k[2] = (float)Time; Four(k, 4, a); Four(k, 8, b); Four(k, 12, c); k[16] = (float)Thick; k[17] = (float)LightOn; k[18] = (float)S;
         Ok(ctx.Map(cbuf, 0, 4, 0, out m), "Map"); Marshal.Copy(k, 0, m.data, 20); ctx.Unmap(cbuf, 0);
         // The light is drawn small first, as it is soft anyway.
-        int main = n; Quad(new Mat(), 0, 0, W / S, H / S, 0, false, null, None, None, 4, 0, 0, 0); var all = parts[parts.Count - 1]; if (all.count == 6) parts.RemoveAt(parts.Count - 1); else all.count -= 6;
+        int main = n; Quad(new Mat(), 0, 0, W / S, H / S, 0, false, null, None, None, 4, 0, 0, 0); parts.Last().count -= 6;
         if (ctx.Map(buffer, 0, 4, 0, out m) < 0) { Lost = true; return; } Marshal.Copy(v, 0, m.data, n); ctx.Unmap(buffer, 0);
         int stride = 80, zero = 0; ctx.IASetInputLayout(layout); ctx.IASetVertexBuffers(0, 1, ref buffer, ref stride, ref zero); ctx.IASetPrimitiveTopology(4);
         ctx.VSSetShader(vs, IntPtr.Zero, 0); ctx.PSSetShader(ps, IntPtr.Zero, 0); ctx.VSSetConstantBuffers(0, 1, ref cbuf); ctx.PSSetConstantBuffers(0, 1, ref cbuf); ctx.PSSetSamplers(0, 1, ref sampler); ctx.RSSetState(raster);
@@ -386,7 +389,7 @@ float4 ps(V i) : SV_Target {
         if (LightOn > 0) { var small = new Viewport { w = 384, h = 216, far = 1 }; ctx.OMSetRenderTargets(1, ref lightTo, IntPtr.Zero); ctx.RSSetViewports(1, ref small); ctx.ClearRenderTargetView(lightTo, None); ctx.OMSetBlendState(over, IntPtr.Zero, 0xffffffff); ctx.Draw(6, main / 20); }
         var whole = new Viewport { w = W, h = H, far = 1 }; ctx.OMSetRenderTargets(1, ref rtv, IntPtr.Zero); ctx.RSSetViewports(1, ref whole); ctx.ClearRenderTargetView(rtv, None);
         views[1] = Back == null ? IntPtr.Zero : Back.view;
-        foreach (var p in parts) { views[0] = p.view; ctx.PSSetShaderResources(0, 2, views); ctx.OMSetBlendState(p.add ? add : over, IntPtr.Zero, 0xffffffff); ctx.Draw(p.count, p.from); }
+        foreach (var p in parts) if (p.count > 0) { views[0] = p.view; ctx.PSSetShaderResources(0, 2, views); ctx.OMSetBlendState(p.add ? add : over, IntPtr.Zero, 0xffffffff); ctx.Draw(p.count, p.from); }
         var wait = System.Diagnostics.Stopwatch.StartNew(); if (chain != null && chain.Present(every, 0) < 0) Lost = true; Waited += wait.Elapsed.TotalMilliseconds;
     }
     // What was drawn last, for the tests.

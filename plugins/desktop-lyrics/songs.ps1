@@ -89,7 +89,7 @@ public static class Lyrics {
         var same = Timed(ask("/api/get?track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(by) + "&duration=" + Math.Round(length)) as Dictionary<string, object>);
         if (same != null) return same;
         // That needs the very same names and length. Many songs were added from a video, with a longer title and a few seconds more.
-        string name = Pieces(title).FirstOrDefault(), who = Names(by).FirstOrDefault(); if (name == null || who == null) return null;
+        string who = Names(by).FirstOrDefault(), name = Name(title, by); if (name == null || who == null) return null;
         var many = ask("/api/search?q=" + Uri.EscapeDataString(name + " " + who)) as object[];
         return many == null ? null : Pick(many, title, by, length);
     }
@@ -109,7 +109,7 @@ public static class Lyrics {
 
     // The lyrics of the same song that is closest in length.
     public static List<Line> Pick(object[] found, string title, string by, double length) {
-        var first = Pieces(title).FirstOrDefault(); if (first == null) return null;
+        var first = Name(title, by); if (first == null) return null;
         var ours = Bare(first); var singers = Names(by).Select(Bare).Where(n => n.Length > 0).ToList(); var fits = new List<KeyValuePair<double, Dictionary<string, object>>>();
         foreach (var one in found.OfType<Dictionary<string, object>>()) {
             string name = Text(one, "trackName"), who = Text(one, "artistName"); object d; if (name == null || who == null || !one.TryGetValue("duration", out d) || d == null) continue;
@@ -124,7 +124,10 @@ public static class Lyrics {
     public static List<string> Pieces(string title) {
         return Regex.Split(title, "[()\\[\\]|\"]| - ").Select(p => Regex.Replace(p, "( feat| ft\\.| ft ).*$", "", RegexOptions.IgnoreCase | RegexOptions.Singleline).Trim()).Where(p => Bare(p).Length > 0).ToList();
     }
-    static List<string> Names(string by) { return by.Split(',', '&', ';').Select(n => n.Trim()).Where(n => n.Length > 0).ToList(); }
+    // The channel of a video is often called OlicaVEVO or Olica - Topic.
+    static List<string> Names(string by) { return Regex.Replace(by, "( - Topic|VEVO| Official)$", "", RegexOptions.IgnoreCase).Split(',', '&', ';').Select(n => n.Trim()).Where(n => n.Length > 0).ToList(); }
+    // The part of the title that is the song. In that of a video the singer is often first.
+    static string Name(string title, string by) { var all = Pieces(title); var who = Names(by).Select(Bare).ToList(); return all.FirstOrDefault(p => !who.Contains(Bare(p))) ?? all.FirstOrDefault(); }
     // Only what counts when comparing: no spaces, signs or capitals.
     static string Bare(string s) { return new string(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray()); }
     // Reads [mm:ss.xx] text, including several stamps on one line.

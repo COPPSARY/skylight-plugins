@@ -13,17 +13,31 @@ interface ILoud {
     void x3(); void x4(); void x5(); void x6(); [PreserveSig] int Set(float v, ref Guid who); void x8(); [PreserveSig] int Get(out float v);
     void x10(); void x11(); void x12(); void x13(); [PreserveSig] int Mute([MarshalAs(UnmanagedType.Bool)] bool on, ref Guid who); [PreserveSig] int Muted([MarshalAs(UnmanagedType.Bool)] out bool on);
 }
+// The volume, on a thread of its own, as Windows can take a tenth of a second to answer.
 static class Loud {
-    // Asked for anew each time, as headphones come and go.
-    static void With(Action<ILoud> use) {
-        object list = null, it = null; ISound d = null;
-        try { list = new DeviceList(); if (((IDeviceList)list).GetDefault(0, 1, out d) < 0) return; var id = typeof(ILoud).GUID; if (d.Activate(ref id, 23, IntPtr.Zero, out it) >= 0) use((ILoud)it); }
-        catch (COMException) { } finally { foreach (var o in new[] { it, d, list }) if (o != null) Marshal.ReleaseComObject(o); }
+    static readonly object gate = new object(); static readonly AutoResetEvent bell = new AutoResetEvent(false); static double want = -1; static int mute = -1; static double level = .5; static bool off; public static volatile bool Look; static double told;
+    public static void Start() { var t = new Thread(Run); t.IsBackground = true; t.Start(); }
+    static void Run() {
+        object list = null, it = null; ISound d = null; int round = 0; var me = Guid.Empty;
+        while (true) {
+            bool asked = bell.WaitOne(1500); if (!Look && !asked) continue;
+            try {
+                // Headphones come and go, so now and then it asks which one is used.
+                if (it == null || !asked && ++round % 4 == 0) {
+                    if (list == null) list = new DeviceList(); ISound fresh; if (((IDeviceList)list).GetDefault(0, 1, out fresh) < 0) continue; object got; var id = typeof(ILoud).GUID; int hr = fresh.Activate(ref id, 23, IntPtr.Zero, out got); if (hr < 0) { Marshal.ReleaseComObject(fresh); continue; }
+                    if (it != null && !ReferenceEquals(it, got)) Marshal.ReleaseComObject(it); if (d != null && !ReferenceEquals(d, fresh)) Marshal.ReleaseComObject(d); it = got; d = fresh;
+                }
+                var l = (ILoud)it; double w; int m; lock (gate) { w = want; m = mute; want = mute = -1; }
+                if (w >= 0) { l.Set((float)w, ref me); if (w > 0) l.Mute(false, ref me); } if (m >= 0) l.Mute(m == 1, ref me);
+                float v; bool now; if (l.Get(out v) >= 0 && l.Muted(out now) >= 0) lock (gate) { level = v; off = now; }
+            } catch (COMException) { it = null; d = null; } catch (InvalidCastException) { it = null; d = null; }
+        }
     }
-    static Guid me = Guid.Empty;
-    public static void Read(Scene s) { With(l => { float v; bool m; if (l.Get(out v) >= 0) s.volume = v; if (l.Muted(out m) >= 0) s.muted = m; }); }
-    public static void Set(double v) { With(l => { l.Set((float)v, ref me); if (v > 0) l.Mute(false, ref me); }); }
-    public static void Mute(bool on) { With(l => l.Mute(on, ref me)); }
+    static double Now { get { return Environment.TickCount; } }
+    // What was just set counts until Windows has it too.
+    public static bool Read(Scene s) { lock (gate) { if (Math.Abs(Now - told) < 1200 || Math.Abs(s.volume - level) < .004 && s.muted == off) return false; s.volume = level; s.muted = off; return true; } }
+    public static void Set(double v) { lock (gate) { want = v; told = Now; } bell.Set(); }
+    public static void Mute(bool on) { lock (gate) { mute = on ? 1 : 0; told = Now; } bell.Set(); }
 }
 
 public static class App {
@@ -265,14 +279,27 @@ public static class App {
     }
     static void Wall() {
         var path = new StringBuilder(520); SystemParametersInfoW(0x73, 520, path, 0); var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper"); if (!File.Exists(file)) file = path.ToString();
-        var stamp = path.Length > 0 && File.Exists(file) ? file + File.GetLastWriteTimeUtc(file).Ticks : "none"; if (stamp == wallRead) return; wallRead = stamp; gpu.Drop(gpu.Back); gpu.Drop(scene.wall); gpu.Back = scene.wall = null; dirty = true; if (stamp == "none") return;
-        try {
-            using (var from = new MemoryStream(File.ReadAllBytes(file))) using (var pic = new Bitmap(from)) using (var big = new Bitmap(gpu.W, gpu.H, PixelFormat.Format32bppPArgb)) using (var tiny = new Bitmap(32, 18, PixelFormat.Format32bppPArgb)) {
-                double k = Math.Max(gpu.W / (double)pic.Width, gpu.H / (double)pic.Height), w = pic.Width * k, h = pic.Height * k;
-                using (var g = Graphics.FromImage(big)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(pic, (float)(gpu.W - w) / 2, (float)(gpu.H - h) / 2, (float)w, (float)h); }
-                using (var g = Graphics.FromImage(tiny)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(big, new Rectangle(0, 0, 32, 18)); } scene.wall = gpu.Upload(big, false, false); gpu.Back = gpu.Upload(tiny, false, false);
-            }
-        } catch (Exception e) { Log(e); }
+        var stamp = path.Length > 0 && File.Exists(file) ? file + File.GetLastWriteTimeUtc(file).Ticks : "none"; if (stamp == wallRead) return; wallRead = stamp;
+        if (stamp == "none") { gpu.Drop(gpu.Back); gpu.Drop(scene.wall); gpu.Back = scene.wall = null; dirty = true; return; }
+        int W = gpu.W, H = gpu.H;
+        // Reading it takes a third of a second, which would be seen.
+        ThreadPool.QueueUserWorkItem(o => {
+            try {
+                var big = new Bitmap(W, H, PixelFormat.Format32bppPArgb); var tiny = new Bitmap(32, 18, PixelFormat.Format32bppPArgb);
+                using (var from = new MemoryStream(File.ReadAllBytes(file))) using (var pic = new Bitmap(from)) {
+                    double k = Math.Max(W / (double)pic.Width, H / (double)pic.Height), w = pic.Width * k, h = pic.Height * k;
+                    using (var g = Graphics.FromImage(big)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(pic, (float)(W - w) / 2, (float)(H - h) / 2, (float)w, (float)h); }
+                    using (var g = Graphics.FromImage(tiny)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(big, new Rectangle(0, 0, 32, 18)); }
+                }
+                lock (gate) walls = new[] { big, tiny };
+            } catch (Exception e) { Log(e); }
+        });
+    }
+    static Bitmap[] walls;
+    static void Hang() {
+        Bitmap[] fresh; lock (gate) { fresh = walls; walls = null; } if (fresh == null) return;
+        if (fresh[0].Width == gpu.W && fresh[0].Height == gpu.H) { gpu.Drop(gpu.Back); gpu.Drop(scene.wall); scene.wall = gpu.Upload(fresh[0], false, false); gpu.Back = gpu.Upload(fresh[1], false, false); dirty = true; }
+        foreach (var b in fresh) b.Dispose();
     }
     static void Tend() {
         if (Now - tended < 400) return; double since = Math.Min(1000, Now - tended); tended = Now; Settings(); var t = DateTime.Now; var c = CultureInfo.CurrentCulture;
@@ -283,7 +310,8 @@ public static class App {
             // Win+D lifts the desktop over all windows, and this with it.
             if (under) { raised = true; Lift(); SetWindowPos(touch, NotTop, 0, 0, 0, 0, 0x13); SetWindowPos(show, touch, 0, 0, 0, 0, 0x13); } else if (raised && !Desktop(GetForegroundWindow())) Low();
         }
-        if (Now - slow > 2000) { slow = Now; if (seen) { Wall(); double v = scene.volume; bool m = scene.muted; if (!scene.knob) Loud.Read(scene); if (v != scene.volume || m != scene.muted) dirty = true; } int moves; if (SystemParametersInfoW(0x1042, 0, out moves, 0)) Ani.Calm = moves == 0; }
+        Loud.Look = seen; if (seen && !scene.knob && Loud.Read(scene)) dirty = true;
+        if (Now - slow > 2000) { slow = Now; if (seen) Wall(); int moves; if (SystemParametersInfoW(0x1042, 0, out moves, 0)) Ani.Calm = moves == 0; }
     }
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
     static bool Hidden; static double looked = -9999; static bool skylight;
@@ -301,11 +329,11 @@ public static class App {
         home = folder; free = alone; Directory.CreateDirectory(home); SetThreadDpiAwarenessContext((IntPtr)(-4)); proc = Heard; var c = new Class { proc = proc, name = "SkylightLyrics" }; RegisterClassW(ref c);
         Recent.Load(home); screenWanted = Of(Read("settings.json"), "screen", "main"); kept = Read("state.json") ?? kept; styleSeen = Of<string>(kept, "styleSeen", null); placeSeen = Of<string>(kept, "placeSeen", null); Build(); scene.look.style = Math.Max(0, Math.Min(2, Of(kept, "style", 0)));
         object where; if (kept.TryGetValue("moved", out where) && where is Dictionary<string, object>) foreach (var m in (Dictionary<string, object>)where) try { var p = (object[])m.Value; scene.moved[m.Key] = new PointF(Convert.ToSingle(p[0]), Convert.ToSingle(p[1])); } catch (Exception) { }
-        Tell(); int trouble = 0; double due = 0; timeBeginPeriod(1);
+        Tell(); int trouble = 0; double due = 0; timeBeginPeriod(1); Loud.Start();
         while (!Over) {
             Msg m; while (PeekMessageW(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessageW(ref m); }
             try {
-                if (lost || gpu.Lost) { if (scene.full) Open(false); Thread.Sleep(300); Build(); } Listen(); Tend(); if (closing && Now - closed > 950) { closing = false; full_ = false; Low(); Region(true); dirty = true; }
+                if (lost || gpu.Lost) { if (scene.full) Open(false); Thread.Sleep(300); Build(); } Listen(); Tend(); Hang(); if (closing && Now - closed > 950) { closing = false; full_ = false; Low(); Region(true); dirty = true; }
                 if (!seen && !full_) { MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 400, 0x4ff, 4); continue; }
                 Pt p; GetCursorPos(out p); bool moved = p.x != mouse.x || p.y != mouse.y; mouse = p;
                 if (moved || dirty) {

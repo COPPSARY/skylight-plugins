@@ -88,7 +88,7 @@ public class Scene {
     void Icon(Mat m, string id, string[] parts, double box, double x, double y, double size, double a) {
         var t = Keep("icon|" + id, () => g.Paint(box, box, size / box * S * 2, true, to => {
             foreach (var one in parts) using (var path = new GraphicsPath()) {
-                Shapes.Add(path, one.TrimStart('*'), 0, 0); if (one[0] == '*') to.FillPath(Brushes.White, path);
+                Shapes.Add(path, one.TrimStart('*'), 0, 0, false); if (one[0] == '*') to.FillPath(Brushes.White, path);
                 if (one[0] != '*' || box == 24) using (var pen = new Pen(Color.White, 2.4f)) { pen.StartCap = pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round; to.DrawPath(pen, path); }
             }
         }), i => new[] { i });
@@ -174,7 +174,7 @@ public class Scene {
             float pen = n == 0 ? 15 : 8.5f; var t = Keep("clock|" + n + time, () => g.Paint(480, 260, S * 1.4, true, to => {
                 double x = 240 - (time.Sum(c => c == ':' ? 34 : 98) - 22) / 2.0;
                 using (var path = new GraphicsPath()) using (var ink_ = new Pen(Color.White, pen)) {
-                    foreach (char c in time) { if (c == ':') { Shapes.Add(path, "M2 78L2 79M2 152L2 153", (float)x, 12); x += 34; } else { Shapes.Add(path, Shapes.All["clock"][c].path, (float)x, 12); x += 98; } }
+                    foreach (char c in time) { if (c == ':') { Shapes.Add(path, "M2 78L2 79M2 152L2 153", (float)x, 12, false); x += 34; } else { Shapes.Add(path, Shapes.All["clock"][c].path, (float)x, 12, true); x += 98; } }
                     ink_.StartCap = ink_.EndCap = LineCap.Round; ink_.LineJoin = LineJoin.Round; to.DrawPath(ink_, path);
                 }
             }), i => new[] { i });
@@ -303,7 +303,7 @@ public class Scene {
             foreach (var o in b.all) {
                 double e = 1 - Math.Pow(1 - Clamp((clock - o.w.at + 110) / 360, 0, 1), 3), a = (b.gone > 0 ? 1 : e) * (1 - gone); if (a < .01) continue;
                 double live = b.gone > 0 ? 0 : Clamp(1 - (clock - o.w.at - o.w.takes + 60) / 260, 0, 1), z = (.55 + .45 * e) * (1 - .25 * gone); var t = o; var l = Letters("ball", o.w.t);
-                g.Bent(turn == 0 ? m.Move(0, 6, 0) : m, turn == 0 ? l.soft : l.sharp, (int)Clamp(l.w / 220, 4, 22), 5, (u, v) => {
+                g.Bent(turn == 0 ? m.Move(0, 6, 0) : m, turn == 0 ? l.soft : l.sharp, (int)Clamp(l.w * o.size * 22, 3, 22), b.all.Count > 14 ? 3 : 5, (u, v) => {
                     double ex = l.x + u * l.w, ey = l.y + v * l.h, x = t.x + (ex - ey * t.lean) * t.size, y = ey * t.size; x = t.mid + (x - t.mid) * z; y = t.y + y * z + gone * .12; return OnBall(x, y, spin, nod);
                 }, turn == 0 ? Black : Mix(ink[0], White, live * .93), turn == 0 ? a * .6 : a);
             }

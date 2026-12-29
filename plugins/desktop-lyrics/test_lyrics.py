@@ -1,0 +1,64 @@
+"""python -m unittest, in this folder. Opens no window, starts nothing and sends nothing."""
+import json, os, subprocess, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+import main
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        for what in (mock.patch.object(main, "HOME", self.home), mock.patch.object(main, "background")):
+            what.start()
+            self.addCleanup(what.stop)
+
+    def on(self, yes):
+        it = mock.patch.object(main, "runs", return_value=yes)
+        it.start()
+        self.addCleanup(it.stop)
+
+    def test_the_part_on_the_desktop(self):
+        done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(main.HERE / "test_lyrics.ps1")], capture_output=True, text=True, timeout=120)
+        self.assertEqual((done.returncode, done.stdout.strip(), done.stderr.strip()), (0, "fine", ""))
+
+    def test_cards(self):
+        off = main.card(False, {}, False)
+        self.assertEqual([a["id"] for a in off["actions"]], ["start", "settings"])
+        self.assertIn("stopped by itself", main.card(False, {}, True)["lines"][0])
+        for lyrics, text in (("found", "On your desktop"), ("none", "No synced lyrics for this one"), ("", "Looking for the lyrics")):
+            card = main.card(True, {"title": "Smile", "by": "Olica", "lyrics": lyrics}, False)
+            self.assertEqual((card["title"], card["lines"], card["text"]), ("Smile", ["Olica"], text))
+        for card in (off, main.card(True, {}, False), card):
+            self.assertLessEqual(len(card["actions"]), 3)
+            self.assertIn(main.SETTINGS, card["actions"])
+
+    def test_turning_on(self):
+        self.on(False)
+        (self.home / "order").write_text("quit")  # Left from before, and would end it at once.
+        (self.home / "error.txt").write_text("old")
+        self.assertEqual(main.act("start")["text"], "On your desktop")
+        main.background.assert_called_once_with()
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_orders_reach_it_only_while_it_runs(self):
+        self.on(False)
+        main.act("reset")
+        self.assertFalse((self.home / "order").exists())
+        main.runs.return_value = True
+        self.assertIsNone(main.act("open"))
+        self.assertEqual((self.home / "order").read_text(), "open")
+        self.assertEqual(main.act("quit")["text"], "Off")
+        self.assertEqual((self.home / "order").read_text(), "quit")
+
+    def test_the_settings_are_those_the_desktop_reads(self):
+        mine = {s["id"] for s in json.loads((main.HERE / "plugin.json").read_text("utf-8"))["settings"] if s["type"] != "button"} - {"start"}
+        source = (main.HERE / "window.ps1").read_text("utf-8")
+        for name in mine:
+            self.assertIn(f'Of(s, "{name}"', source)
+
+
+if __name__ == "__main__":
+    unittest.main()
