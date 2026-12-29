@@ -2,7 +2,7 @@
   "name": "Talk",
   "description": "Hold a key and talk to Claude, Codex or Gemini",
   "author": "PromSereyreaksa",
-  "version": "0.2",
+  "version": "0.3",
   "website": "https://github.com/COPPSARY/skylight-plugins",
   "command": {
     "windows": [
@@ -13,9 +13,11 @@
   "interval": 15,
   "settings": [
     {
+      "group": "Answers",
       "id": "brain",
       "type": "choice",
       "label": "Who answers",
+      "note": "Each needs its own program on this PC",
       "options": [
         {
           "id": "claude",
@@ -35,35 +37,60 @@
     {
       "id": "claude_model",
       "type": "choice",
-      "label": "Claude",
+      "label": "Claude model",
+      "note": "Sonnet is faster",
+      "when": {
+        "id": "brain",
+        "is": "claude"
+      },
       "options": [
         {
           "id": "sonnet",
-          "label": "Sonnet, faster"
+          "label": "Sonnet"
         },
         {
           "id": "",
-          "label": "The one in Claude Code"
+          "label": "As in Claude Code"
         }
       ],
       "default": "sonnet"
     },
     {
+      "id": "connectors",
+      "type": "switch",
+      "label": "Use my connectors",
+      "note": "Such as Trello and Figma. The first answer takes longer",
+      "when": {
+        "id": "brain",
+        "is": "claude"
+      },
+      "default": false
+    },
+    {
+      "id": "speak",
+      "type": "switch",
+      "label": "Read answers aloud",
+      "note": "As well as on the island",
+      "default": false
+    },
+    {
+      "group": "Your voice",
       "id": "ears",
       "type": "choice",
       "label": "Voice to words",
+      "note": "Gemini sends it to Google, Windows does not",
       "options": [
         {
           "id": "auto",
-          "label": "Gemini with a key, or else Windows"
+          "label": "Automatic"
         },
         {
           "id": "gemini",
-          "label": "Gemini, sent to Google"
+          "label": "Gemini"
         },
         {
           "id": "windows",
-          "label": "Windows, on this PC"
+          "label": "Windows"
         }
       ],
       "default": "auto"
@@ -72,17 +99,18 @@
       "id": "gemini_key",
       "type": "secret",
       "label": "Gemini key",
-      "hint": "Click, then Ctrl+V and Enter",
-      "note": "From aistudio.google.com"
+      "note": "With one, Automatic uses Gemini",
+      "hint": "From aistudio.google.com"
     },
     {
       "id": "mic",
       "type": "choice",
       "label": "Microphone",
+      "note": "What Talk listens to",
       "options": [
         {
           "id": "default",
-          "label": "The one Windows uses"
+          "label": "As in Windows"
         }
       ],
       "default": "default"
@@ -94,9 +122,11 @@
       "note": "Shows on the island how loud it hears you, for 5 seconds"
     },
     {
+      "group": "Holding the key",
       "id": "key",
       "type": "choice",
       "label": "Key to hold",
+      "note": "Hold it anywhere to start talking",
       "options": [
         {
           "id": "163",
@@ -153,6 +183,7 @@
       "id": "hold",
       "type": "number",
       "label": "Hold it for",
+      "note": "Before it starts to listen",
       "min": 1,
       "max": 5,
       "unit": " s",
@@ -161,27 +192,15 @@
     {
       "id": "keep",
       "type": "switch",
-      "label": "Keep listening after an answer",
-      "note": "Ends when you say nothing for a while, or tap the key",
+      "label": "Keep listening",
+      "note": "After an answer, until you say nothing or tap the key",
       "default": true
-    },
-    {
-      "id": "speak",
-      "type": "switch",
-      "label": "Read answers aloud",
-      "default": false
-    },
-    {
-      "id": "connectors",
-      "type": "switch",
-      "label": "Let Claude use my connectors",
-      "note": "Such as Trello and Figma. The first answer takes some seconds more",
-      "default": false
     },
     {
       "id": "start",
       "type": "switch",
       "label": "Turn on when I sign in",
+      "note": "So that the key always works",
       "default": false
     }
   ]

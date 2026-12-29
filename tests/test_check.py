@@ -138,9 +138,9 @@ class Plugins(Case):
 
     def test_settings(self):
         good = [
-            {"id": "a", "type": "switch", "label": "A", "default": True, "note": "More"},
+            {"id": "a", "type": "switch", "label": "A", "default": True, "note": "More", "group": "First"},
             {"id": "b", "type": "choice", "label": "B", "options": ["x", {"id": "y", "label": "Why"}], "default": "y"},
-            {"id": "c", "type": "number", "label": "C", "min": 1, "max": 5, "unit": " s", "default": 2},
+            {"id": "c", "type": "number", "label": "C", "min": 1, "max": 5, "unit": " s", "default": 2, "note": "Long", "when": {"id": "b", "is": ["x", "y"]}},
             {"id": "d", "type": "text", "label": "D", "hint": "Name"}, {"id": "e", "type": "secret", "label": "E"}, {"id": "f", "type": "button", "label": "F"},
         ]
         self.change("plugin.json", settings=good)
@@ -155,6 +155,7 @@ class Plugins(Case):
             ({"default": "known", "type": "secret"}, "does not have: default"), ({"type": "choice"}, "needs options"),
             ({"type": "choice", "options": ["a", "a"]}, "twice"), ({"type": "choice", "options": ["a"], "default": "b"}, "none of its options"),
             ({"type": "number", "min": 5, "max": 5}, "min below max"), ({"type": "number", "default": 101}, "from 0 to 100"), ({"default": 1}, "true or false"),
+            ({"when": {"id": "a", "is": True}}, "another setting"), ({"when": {"id": "z", "is": 1}}, "another setting"), ({"when": "a"}, "another setting"),
         ):
             with self.subTest(change):
                 self.change("plugin.json", settings=[{"id": "a", "type": "switch", "label": "A", **change}])

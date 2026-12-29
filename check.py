@@ -35,10 +35,11 @@ SHELLS = {
 BOTH = {"kind", "updates", "github", "systems", "skylight", "license", "needs"}
 APP = {"name", "description", "author", "website", "command"}
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.I)
-# What the user can set, and what each kind may say besides its id, type and label.
+# What the user can set, and what each kind may say besides what all of them may.
+ALL = {"id", "type", "label", "note", "group", "when"}
 SETTINGS = {
-    "switch": {"note", "default"}, "choice": {"options", "default"}, "number": {"min", "max", "unit", "default"},
-    "text": {"note", "hint", "default"}, "secret": {"note", "hint"}, "button": {"note"},
+    "switch": {"default"}, "choice": {"options", "default"}, "number": {"min", "max", "unit", "default"},
+    "text": {"hint", "default"}, "secret": {"hint"}, "button": set(),
 }
 ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
@@ -179,9 +180,9 @@ def settings(v):
         id_, kind = one.get("id"), one.get("type")
         need(isinstance(id_, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", id_), "The id of a setting may have only letters, digits, - and _")
         need(isinstance(kind, str) and kind in SETTINGS, f"The setting {id_} needs a type: {', '.join(SETTINGS)}")
-        unknown = set(one) - {"id", "type", "label"} - SETTINGS[kind]
+        unknown = set(one) - ALL - SETTINGS[kind]
         need(not unknown, f"The setting {id_} has something that a {kind} does not have: {', '.join(sorted(unknown))}")
-        for what, most in {"label": 40, "note": 90, "hint": 40}.items():
+        for what, most in {"label": 40, "note": 90, "hint": 40, "group": 40}.items():
             if what in one or what == "label":
                 words(one.get(what), f"The {what} of the setting {id_}", most)
         for name in (("id", id_), ("label", one["label"])):
@@ -208,6 +209,10 @@ def settings(v):
             need(first is None or isinstance(first, bool), f"The default of the setting {id_} has to be true or false")
         elif kind == "text":
             need(first is None or isinstance(first, str) and len(first) <= 400, f"The default of the setting {id_} has to be a text")
+    for one in v:
+        when = one.get("when")
+        good = when is None or isinstance(when, dict) and set(when) == {"id", "is"} and when["id"] != one["id"]
+        need(good and (when is None or any(o["id"] == when["id"] for o in v)), f"when of the setting {one['id']} has to name another setting and what it is")
 
 
 def listing(v, app):
