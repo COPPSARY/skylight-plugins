@@ -86,7 +86,24 @@ public static class Tests {
         Same("on in Skylight", App.Moves("a = b\r\nanimations = on\r\n", false), true); Same("off in Skylight", App.Moves("animations = off\n", true), false);
         Same("as in Windows", App.Moves("# windows, on or off.\nanimations = windows\n", false), false); Same("no settings", App.Moves("", true), true);
     }
-    public static int Run() { Songs(); Songs2(); Quick(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
+    static void Glass() {
+        var p = Pane.Skylight("a = b\r\ntheme = glass\r\ntheme_colour = #102030\r\ntheme_cover = 26\r\ntheme_blur = 7\r\ntheme_vivid = 999\r\n");
+        Same("as in Skylight", p.cover + " " + p.blur + " " + p.vivid + " " + p.edge, "26 7 200 50"); Same("its colour", p.tint.Value.r + " " + p.tint.Value.b, 16 / 255f + " " + 48 / 255f);
+        p = Pane.Skylight("theme = solid\ntheme_colour = #ff0000\ntheme_cover = 100\n"); Same("a plain one is glass here", p.cover + " " + p.tint.Value.r, "34 1"); Same("no settings", Pane.Skylight("").Same(new Pane()), true);
+        Same("each kind is another", Pane.Of("clear").Same(Pane.Of("frosted")), false);
+    }
+    static void Coming() {
+        using (var g = new Gpu(IntPtr.Zero, 1280, 720)) {
+            var s = new Scene(g); double now = 1000; Action<int> pass = n => { for (int i = 0; i < n; i++) { now += 16; s.Draw(now, 0); } }; s.time = "10:28"; pass(90); double all = Lit(g); s.Here = false; pass(11); double part = g.Seen; pass(20);
+            Same("it goes bit by bit", part > 0 && part < 1, true); Same("gone", s.Gone, true); Same("and nothing is left", Lit(g), 0.0); s.Here = true; now += 60000; pass(1); Same("not at once, however long it was away", g.Seen < .05, true);
+            double was = 0; for (int i = 0; i < 80; i++) { pass(1); if (g.Seen < was) Same("only forward", g.Seen, was); was = g.Seen; } Same("all there", was, 1.0); Same("as before", Math.Abs(Lit(g) - all) < all * .1, true); pass(5); Same("then it rests", s.Pace, 0);
+        }
+    }
+    static void Khmer() {
+        float alone, both; Same("the font is there", Shapes.Khmer("\u1780"), true); Same("only for Khmer", Shapes.Khmer("abc"), false); Shapes.Word("ball", "\u1780", 0, out alone).Dispose(); Shapes.Word("ball", "\u1780\u17D2\u1780", 0, out both).Dispose();
+        Same("a letter below another takes no room beside it", both < alone * 1.5, true);
+    }
+    public static int Run() { Glass(); Coming(); Khmer(); Songs(); Songs2(); Quick(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
 } }
 '@) -ReferencedAssemblies System, System.Core, System.Drawing, System.Web.Extensions
 [Lyr.Shapes]::Read((Join-Path $PSScriptRoot 'shapes.txt'))

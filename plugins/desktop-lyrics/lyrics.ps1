@@ -45,12 +45,14 @@ try {
                 $chosen = $it.SourceAppUserModelId
                 switch -Regex ($order) {
                     '^play$' { $null = $it.TryTogglePlayPauseAsync() }
-                    '^next$' { $null = $it.TrySkipNextAsync() }
-                    '^prev$' { $null = $it.TrySkipPreviousAsync() }
+                    '^(next|prev)( \d+)?$' {
+                        $back = $Matches[1] -eq 'prev'; $times = if ($Matches[2]) { [int]$Matches[2] } else { 1 }
+                        for ($n = 0; $n -lt $times; $n++) { if ($n) { Start-Sleep -Milliseconds 130 }; $null = Wait-Async $(if ($back) { $it.TrySkipPreviousAsync() } else { $it.TrySkipNextAsync() }) ([bool]) }
+                    }
                     '^resume$' { $null = $it.TryPlayAsync() }
                     '^seek (.+)$' { $null = $it.TryChangePlaybackPositionAsync([long]([double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) * 1e7)) }
                 }
-                if ($order) { Start-Sleep -Milliseconds 250 }
+                if ($order) { Start-Sleep -Milliseconds 150 }
                 $about = Wait-Async ($it.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
                 if (-not $about -or -not $about.Title) { [Lyr.App]::None(); $song = ''; continue }
                 $key = "$($about.Title)`n$($about.Artist)"

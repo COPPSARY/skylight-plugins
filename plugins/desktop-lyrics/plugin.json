@@ -2,7 +2,7 @@
   "name": "Desktop lyrics",
   "description": "The words of the song that plays, on your desktop or the whole screen",
   "author": "PromSereyreaksa",
-  "version": "0.2",
+  "version": "0.3",
   "website": "https://github.com/COPPSARY/skylight-plugins",
   "command": {
     "windows": [
@@ -124,6 +124,167 @@
       "type": "switch",
       "label": "Light along the edge",
       "default": true
+    },
+    {
+      "id": "glass",
+      "type": "choice",
+      "label": "Kind of glass",
+      "group": "Glass",
+      "note": "For the player and the buttons",
+      "options": [
+        {
+          "id": "skylight",
+          "label": "Same as Skylight"
+        },
+        {
+          "id": "glass",
+          "label": "Glass"
+        },
+        {
+          "id": "frosted",
+          "label": "Frosted"
+        },
+        {
+          "id": "clear",
+          "label": "Clear"
+        },
+        {
+          "id": "own",
+          "label": "My own"
+        }
+      ],
+      "default": "skylight"
+    },
+    {
+      "id": "glass_all",
+      "type": "switch",
+      "label": "Glass for the cover and the list",
+      "note": "Instead of the colour of the cover",
+      "default": false
+    },
+    {
+      "id": "glass_tint",
+      "type": "choice",
+      "label": "Colour of the glass",
+      "options": [
+        {
+          "id": "cover",
+          "label": "From the cover"
+        },
+        {
+          "id": "black",
+          "label": "Black"
+        },
+        {
+          "id": "white",
+          "label": "White"
+        },
+        {
+          "id": "blue",
+          "label": "Blue"
+        },
+        {
+          "id": "purple",
+          "label": "Purple"
+        },
+        {
+          "id": "green",
+          "label": "Green"
+        },
+        {
+          "id": "red",
+          "label": "Red"
+        }
+      ],
+      "default": "cover",
+      "when": {
+        "id": "glass",
+        "is": "own"
+      }
+    },
+    {
+      "id": "glass_cover",
+      "type": "number",
+      "label": "Strength of the colour",
+      "note": "0 is clear, 100 is solid",
+      "min": 0,
+      "max": 100,
+      "unit": " %",
+      "default": 34,
+      "when": {
+        "id": "glass",
+        "is": "own"
+      }
+    },
+    {
+      "id": "glass_blur",
+      "type": "number",
+      "label": "Blur",
+      "note": "How soft the wallpaper is behind it",
+      "min": 0,
+      "max": 60,
+      "unit": "",
+      "default": 9,
+      "when": {
+        "id": "glass",
+        "is": "own"
+      }
+    },
+    {
+      "id": "glass_vivid",
+      "type": "number",
+      "label": "Colours behind it",
+      "note": "100 leaves them as they are",
+      "min": 0,
+      "max": 200,
+      "unit": " %",
+      "default": 150,
+      "when": {
+        "id": "glass",
+        "is": "own"
+      }
+    },
+    {
+      "id": "glass_bend",
+      "type": "number",
+      "label": "Bend at the edge",
+      "note": "Like thick glass",
+      "min": 0,
+      "max": 100,
+      "unit": " %",
+      "default": 50,
+      "when": {
+        "id": "glass",
+        "is": "own"
+      }
+    },
+    {
+      "id": "glass_edge",
+      "type": "number",
+      "label": "Outline",
+      "note": "The bright line around it",
+      "min": 0,
+      "max": 100,
+      "unit": " %",
+      "default": 50,
+      "when": {
+        "id": "glass",
+        "is": "own"
+      }
+    },
+    {
+      "id": "glass_shine",
+      "type": "number",
+      "label": "Light from above",
+      "note": "The shine on its top",
+      "min": 0,
+      "max": 100,
+      "unit": " %",
+      "default": 40,
+      "when": {
+        "id": "glass",
+        "is": "own"
+      }
     }
   ]
 }
