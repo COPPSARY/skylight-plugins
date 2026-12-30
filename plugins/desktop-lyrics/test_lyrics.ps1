@@ -1,6 +1,6 @@
 # The tests of the C# part. test_lyrics.py runs them. Opens no window and sends nothing.
 $ErrorActionPreference = 'Stop'
-$code = foreach ($part in 'gpu', 'songs', 'scene', 'window') { & (Join-Path $PSScriptRoot "$part.ps1") }
+$code = foreach ($part in 'gpu', 'spotify', 'songs', 'scene', 'window') { & (Join-Path $PSScriptRoot "$part.ps1") }
 Add-Type -TypeDefinition (($code -join "`n") + @'
 namespace Lyr { using System; using System.Collections.Generic; using System.Drawing; using System.Linq;
 public static class Tests {
@@ -25,6 +25,11 @@ public static class Tests {
         Same("a word is not dragged over a pause", s.words[2].takes < 2000, true); Same("lines without words do not count", s.words[2].order, 1); Same("before the first line", s.LineAt(500), -1); Same("line", s.LineAt(95000), 2);
         var khmer = "\u1781\u17D2\u1789\u17BB\u17C6\u179F\u17D2\u179A\u17A1\u17B6\u1789\u17CB\u17A2\u17D2\u1793\u1780"; var cut = Song.Split(khmer);
         Same("Khmer stays whole", string.Concat(cut.Select(w => w.t).ToArray()), khmer); Same("Khmer is cut", cut.Count > 1, true); Same("not inside a letter", cut.Any(w => w.t.EndsWith("\u17D2") || w.t[0] >= '\u17B4' && w.t[0] <= '\u17D3'), false);
+        Func<string, string> split = t => string.Join("|", Song.Split(t).Select(w => w.t).ToArray()); Same("Khmer words stay whole", split("\u1794\u17BE\u1798\u17B7\u1793\u1785\u1784\u17CB\u1798\u17BE\u179B"), "\u1794\u17BE\u1798\u17B7\u1793|\u1785\u1784\u17CB\u1798\u17BE\u179B");
+        Same("said twice stays with its word", split("\u1795\u17D2\u1791\u17BD\u1793\u17D7").Contains("|"), false);
+            foreach (var b in new[] { "\u1794\u1784 1", "\u179F\u1784\u17D2\u179F\u17B6\u179A 2", "\u178A\u17C6\u178E\u17BE\u179A 2", "\u178F\u17D2\u179A\u1787\u17B6\u1780\u17CB 2", "time 1", "remember 3", "the 1", "you're 1" }) Same("syllables of " + b, Spoken.Beats(b.Split(' ')[0]).ToString(), b.Split(' ')[1]);
+        var slow = Enumerable.Range(0, 9).Select(i => new Line { at = i * 3000, text = "one two three four" }).ToArray(); Same("its own pace", Song.Pace(slow) > Song.Pace(slow.Select(l => new Line { at = l.at / 2, text = l.text }).ToArray()) * 1.9, true);
+        Same("another Khmer song", Lyrics.Same("\u1794\u17B6\u1784", "\u1794\u17BE\u1784", ""), false); Same("the same one", Lyrics.Same("\u1794\u17B6\u1784 (Live)", "\u1794\u17B6\u1784 (live)", ""), true);
         Same("spaces", string.Join("|", Song.Split("  a\u200bb  c ").Select(w => w.t).ToArray()), "a|b|c"); Same("nothing", Song.Split(" ").Count, 0);
     }
     static void Colours() {
@@ -79,7 +84,7 @@ public static class Tests {
         // Words that follow each other quickly must not make it jump.
         using (var g = new Gpu(IntPtr.Zero, 640, 360)) {
             var s = new Scene(g); var song = new Song { title = "a", by = "b" }; song.Give(new List<Line> { new Line { at = 0, text = "a b c d e f g h i j k l m n o p q r s t" }, new Line { at = 1500, text = "slow" }, new Line { at = 6000, text = "end" } }); s.song = song; s.Draw(1000, 0);
-            double was = s.Spot(-500), most = 0; for (double c = -500; c < 7000; c += 4) { double p = s.Spot(c); most = Math.Max(most, Math.Abs(p - was)); if (p < was - 1e-9) Same("never back", p, was); was = p; } Same("no jumps", most < .12, true);
+            Same("a word is in front when it is sung", s.Spot(1620) > 19.6 && s.Spot(1300) < 19, true); double was = s.Spot(-500), most = 0; for (double c = -500; c < 7000; c += 4) { double p = s.Spot(c); most = Math.Max(most, Math.Abs(p - was)); if (p < was - 1e-9) Same("never back", p, was); was = p; } Same("no jumps", most < .12, true);
         }
     }
     static void Moving() {
@@ -122,7 +127,57 @@ public static class Tests {
         float alone, both; Same("the font is there", Shapes.Khmer("\u1780"), true); Same("only for Khmer", Shapes.Khmer("abc"), false); Shapes.Word("ball", "\u1780", 0, out alone).Dispose(); Shapes.Word("ball", "\u1780\u17D2\u1780", 0, out both).Dispose();
         Same("a letter below another takes no room beside it", both < alone * 1.5, true);
     }
-    public static int Run() { Glass(); Searches(); Coming(); Khmer(); Songs(); Songs2(); Quick(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
+    // Answers as the tool of Spotify 1.3.14 gives them. Nothing is started.
+    static void Tool() {
+        Same("quotes", Spotify.Quoted("say \"hi\" \\"), "\"say \\\"hi\\\" \\\\\""); Same("plain", Spotify.Quoted("a b"), "\"a b\""); var asked = new List<string>(); string says = "{}"; Exception bad = null; bool runs = false, there = true; double now = 1000; string tool = "x"; bool? shown = null;
+        var was = new { Spotify.Run, Spotify.Runs, Spotify.There, Spotify.Where, Spotify.Launch, Spotify.Clock };
+        Spotify.Run = a => { asked.Add(string.Join("|", a)); if (bad != null) throw bad; return says; }; Spotify.Runs = () => runs; Spotify.There = () => there; Spotify.Where = () => tool; Spotify.Launch = s => shown = s; Spotify.Clock = () => now; Spotify.Reset();
+        try {
+            Action<string, Spotify.Is> look = (what, want) => { now += 500; Spotify.Look(); Same(what, Spotify.State, want); };
+            there = false; look("no Spotify", Spotify.Is.Missing); there = true; look("closed", Spotify.Is.Closed); Same("it is not asked while it is closed", asked.Count, 0);
+            Spotify.Open(false); Same("it is started small", shown, false); look("on its way", Spotify.Is.Opening); runs = true; bad = Spotify.Why("Spotify desktop client is not running"); look("its window is there first", Spotify.Is.Opening);
+            bad = null; says = "{\"running\":true,\"logged_in\":false}"; look("the account comes a moment later", Spotify.Is.Opening); now += 9000; look("nobody is logged in", Spotify.Is.LoggedOut); says = "{\"running\":true,\"logged_in\":true}"; look("ready", Spotify.Is.Ready);
+            int n = asked.Count; look("still", Spotify.Is.Ready); Same("it is not asked again while all is well", asked.Count, n); Spotify.Why("HTTP request failed"); look("but after trouble", Spotify.Is.Ready); Same("once", asked.Count, n + 1);
+            runs = false; look("closed by the user", Spotify.Is.Closed); runs = true; tool = null; look("without the tool", Spotify.Is.Old); tool = "x"; Spotify.Reset(); bad = Spotify.Why("broken"); look("it may still start", Spotify.Is.Opening); now += 50000; look("a try", Spotify.Is.Opening); look("another", Spotify.Is.Old); bad = null; look("it came back", Spotify.Is.Ready);
+            runs = false; Spotify.Open(true); now += 46000; look("it never came", Spotify.Is.Closed); runs = true;
+
+            says = "{\"artists\":[],\"tracks\":[{\"uri\":\"spotify:track:3BbuUp95sJ1hUBP2bNLGjs\",\"name\":\"Time To Rise (feat. Master Kong Nay & Sophia Kao) - Nay U Remix\",\"artists\":[\"VannDa\",\"Sophia Kao\"],\"image\":\"spotify:image:ab67616d0000485183e0b5b38d72f3f73bd3e955\"},"
+                + "{\"uri\":\"spotify:track:3MGmO9N4dl21ubKjSCSQ3A\",\"name\":\"Time To Rise (feat. Master Kong Nay)\",\"artists\":[\"VannDa\",\"Master Kong Nay\"],\"image\":\"bad\"},{\"uri\":\"spotify:episode:3MGmO9N4dl21ubKjSCSQ3A\",\"name\":\"x\"}]}";
+            var rows = Spotify.Search(" --type x", 20); Same("never an option", asked.Last(), "search|type x|--type|track|--limit|20|--format|json"); Same("what was found", string.Join("|", rows.Select(r => r.by + " " + (r.picture ?? "-")).ToArray()), "VannDa, Sophia Kao https://i.scdn.co/image/ab67616d00001e0283e0b5b38d72f3f73bd3e955|VannDa, Master Kong Nay -");
+            n = asked.Count; Same("nothing to look for", Spotify.Search("--", 20).Count + " " + (asked.Count - n), "0 0"); Same("not the remix", Spotify.Match("Time To Rise", "VannDa"), "3MGmO9N4dl21ubKjSCSQ3A"); Same("a name in other letters", Spotify.Match("Time To Rise", "\u179C\u178E\u17D2\u178E\u178A\u17B6"), "3MGmO9N4dl21ubKjSCSQ3A");
+                Same("another song", Spotify.Match("Something else", "VannDa"), null);
+            says = "{\"currently_playing\":{\"description\":\"National Treasures \u2014 Drake\",\"uri\":\"spotify:track:393OFJFZKIIv66JmJcNm9D\",\"context_description\":\"Nemzzz Mix\",\"is_playing\":false}}"; var p = Spotify.Now(); Same("what plays", p.id + p.from + p.on, "393OFJFZKIIv66JmJcNm9DNemzzz MixFalse"); says = "{}"; Same("nothing plays", Spotify.Now().id, null);
+                Same("nothing comes", Spotify.Next().rows.Count, 0);
+            says = "{\"currently_playing\":{\"uri\":\"spotify:track:393OFJFZKIIv66JmJcNm9D\"},\"next_tracks\":[{\"uri\":\"spotify:episode:6wt8cP0IS02qFL3dbU5V4S\",\"name\":\"Talk\",\"artist\":\"A\"},{\"uri\":\"spotify:track:6wt8cP0IS02qFL3dbU5V4S\",\"name\":\"Innit\",\"artist\":\"Nemzzz\"}]}"; var c = Spotify.Next();
+                Same("steps count what is not a song too", c.id + c.rows.Count + c.rows[0].title + c.rows[0].no, "393OFJFZKIIv66JmJcNm9D1Innit2");
+            says = "{\"entities\":[{\"uri\":\"spotify:track:6wt8cP0IS02qFL3dbU5V4S\",\"image_url\":\"https://i.scdn.co/image/ab67616d00004851f907de96b9a4fbc04accc0d5\"}]}"; Spotify.Pictures(c.rows); Same("its cover", c.rows[0].picture, "https://i.scdn.co/image/ab67616d00001e02f907de96b9a4fbc04accc0d5");
+                Same("only from there", Spotify.Cover("https://example.com/image/ab67616d00004851f907de96b9a4fbc04accc0d5"), null);
+            says = "broken"; string say = null; try { Spotify.Now(); } catch (Trouble e) { say = e.Message; } Same("an answer that makes no sense", say, "Spotify does not answer");
+                foreach (var w in new[] { "RATE_LIMITED:Too fast", "Error: not logged in:Log in", "HTTP request failed:Spotify could not", "client is not running:Spotify is closed" }) Same("words for " + w, Spotify.Why(w.Split(':').First() == "Error" ? "not logged in" : w.Split(':')[0]).Message.StartsWith(w.Split(':').Last().Trim()), true);
+        } finally { Spotify.Run = was.Run; Spotify.Runs = was.Runs; Spotify.There = was.There; Spotify.Where = was.Where; Spotify.Launch = was.Launch; Spotify.Clock = was.Clock; Spotify.Reset(); }
+    }
+    static void Tabs() {
+        using (var g = new Gpu(IntPtr.Zero, 1280, 720)) {
+            var s = new Scene(g); double now = 1000; Action<int> pass = n => { for (int i = 0; i < n; i++) { now += 60; s.Draw(now, 0); } }; Func<string, bool> can = id => { var h = s.hits.LastOrDefault(x => x.id == id); return h != null && s.Under(h.at.Average(q => q.X), h.at.Average(q => q.Y)).id == id && h.at.All(q => q.X >= 0 && q.X <= 1280 && q.Y >= 0 && q.Y <= 720); };
+            foreach (var one in new[] { new { Is = Spotify.Is.Closed, button = true }, new { Is = Spotify.Is.Opening, button = false }, new { Is = Spotify.Is.LoggedOut, button = true }, new { Is = Spotify.Is.Ready, button = true }, new { Is = Spotify.Is.Missing, button = false } })
+                foreach (var place in new[] { "left", "middle", "right" }) { s.look.place = place; s.Link = one.Is; pass(20); Same(one.Is + " " + place + " says what to do", can("idle") || can("connect"), true); Same(one.Is + " " + place + " has a button", can("connect"), one.button); }
+            s.Link = Spotify.Is.Ready; s.Tab = 2; pass(30); Same("an empty list keeps its tabs", can("tab:0"), true);
+            s.Tabbed = Enumerable.Range(1, 12).Select(i => new Row { title = "Song " + i, by = "Olica", no = i, art = new Song() }).ToList(); foreach (var place in new[] { "left", "middle", "right" }) { s.look.place = place; pass(30); for (int i = 0; i < 4; i++) Same(place + " tab " + i, can("tab:" + i), true); Same(place + " row", can("row:0"), true); }
+            Same("no song on top in what was played", s.Lines[0].title, "Song 1"); s.song = new Song { title = "Now", by = "Olica", state = "none" }; s.Tab = 1; pass(30); Same("what comes next is below what plays", s.Lines[0].title + s.Lines[1].title, "NowSong 1"); Same("no card while something plays", s.hits.Any(h => h.id == "connect"), false);
+            s.Searching = true; pass(30); Same("no tabs while searching", s.hits.Any(h => h.id.StartsWith("tab:")), false);
+        }
+    }
+    static void Played() {
+        var home = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "lyrics-test-" + Guid.NewGuid().ToString("N")); System.IO.Directory.CreateDirectory(home);
+        try {
+            Recent.All.Clear(); Recent.All.Add(new Song { title = "Old", by = "Olica", app = "Spotify.exe", coverKey = "ab" }); Plays.Load(home); Same("it starts with the last songs", Plays.Rows(false).Single().title + Plays.Rows(true).Count, "Old1"); Same("their covers stay", Plays.Uses("ab"), true);
+            var a = new Song { title = "A", by = "Olica", app = "Spotify.exe", id = "x" }; Plays.Seen(a); Same("the last one first", Plays.Rows(false)[0].title, "A"); Same("only heard for a moment", Plays.Rows(true).Count, 1); Plays.Count(a); Plays.Count(a); a.Shift(-400); Plays.Shifted(a); Same("the most first", Plays.Rows(true)[0].title + Plays.Rows(true)[0].id, "Ax");
+            string file = System.IO.Path.Combine(home, "plays.json"); for (int i = 0; i < 500 && Plays.Left > 0; i++) System.Threading.Thread.Sleep(10); Plays.Load(home); Same("kept in a file", Plays.Rows(true)[0].title + Plays.Rows(false).Count, "A2"); Same("so is how much sooner its words come", Plays.Shift(a), -400);
+            a.Give(new List<Line> { new Line { at = 5000, text = "one two" } }); Same("sooner", a.lines[0].at + a.words[0].at, 9200.0); a.Shift(200); Same("later", a.lines[0].at, 5200.0);
+            System.IO.File.WriteAllText(file, "{broken"); Plays.Load(home); Same("a broken file does not matter", Plays.Rows(false).Single().title, "Old");
+        } finally { Recent.All.Clear(); System.IO.Directory.Delete(home, true); }
+    }
+    public static int Run() { Tool(); Tabs(); Played(); Glass(); Searches(); Coming(); Khmer(); Songs(); Songs2(); Quick(); Moving(); Words(); Colours(); Drawing(1920, 1080, 8); Drawing(1280, 1024, 5); if (failed == 0) Console.WriteLine("fine"); return failed; }
 } }
 '@) -ReferencedAssemblies System, System.Core, System.Drawing, System.Web.Extensions
 [Lyr.Shapes]::Read((Join-Path $PSScriptRoot 'shapes.txt'))

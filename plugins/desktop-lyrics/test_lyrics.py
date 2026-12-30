@@ -31,7 +31,11 @@ class Tests(unittest.TestCase):
         for lyrics, text in (("found", "On your desktop"), ("none", "No synced lyrics for this one"), ("", "Looking for the lyrics")):
             card = main.card(True, {"title": "Smile", "by": "Olica", "lyrics": lyrics}, False)
             self.assertEqual((card["title"], card["lines"], card["text"]), ("Smile", ["Olica"], text))
-        for card in (off, main.card(True, {}, False), card):
+        closed = main.card(True, {"title": "", "spotify": "closed"}, False)
+        self.assertEqual((closed["text"], closed["actions"][0]), ("Spotify is closed", {"id": "spotify", "label": "Open Spotify"}))
+        self.assertEqual([a["id"] for a in main.card(True, {"spotify": "opening"}, False)["actions"]], ["settings", "quit"])
+        self.assertEqual(main.card(True, {"spotify": "missing"}, False)["lines"], ["Play a song in any app"])
+        for card in (off, closed, main.card(True, {}, False), card):
             self.assertLessEqual(len(card["actions"]), 3)
             self.assertIn(main.SETTINGS, card["actions"])
 
@@ -65,10 +69,21 @@ class Tests(unittest.TestCase):
         main.runs.return_value = True
         self.assertIsNone(main.act("open"))
         self.assertEqual((self.home / "order").read_text(), "open")
+        for what in ("sooner", "later"):
+            self.assertIsNone(main.act(what))
+            self.assertEqual((self.home / "order").read_text(), what)
         main.runs.side_effect = [True, True, False]
         self.assertEqual(main.act("quit")["text"], "Off")
         self.assertEqual((self.home / "order").read_text(), "quit")
         self.assertTrue((self.home / "off").exists())
+
+    def test_every_state_of_spotify_has_its_words(self):
+        source = (main.HERE / "spotify.ps1").read_text("utf-8")
+        states = {s.strip().lower() for s in source.split("enum Is {")[1].split("}")[0].split(",")}
+        self.assertLessEqual(set(main.SPOTIFY), states)
+        self.on(True)
+        self.assertIsNone(main.act("spotify"))
+        self.assertEqual((self.home / "order").read_text(), "spotify")
 
     def test_the_settings_are_those_the_desktop_reads(self):
         mine = {s["id"] for s in json.loads((main.HERE / "plugin.json").read_text("utf-8"))["settings"] if s["type"] != "button"}

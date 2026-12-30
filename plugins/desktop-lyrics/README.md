@@ -15,17 +15,28 @@ The words of the song that plays, on your desktop like a wallpaper. Click them, 
 
 | On the desktop | |
 |---|---|
-| Click the words | The whole screen. **Esc** or a click goes back, **Space** pauses, and the arrows change the song |
+| Click the words | The whole screen. **Esc** or a click goes back, **Space** pauses, and the left and right arrows change the song. If the words are not in time, the **up** arrow makes them come 0.2 s sooner and the **down** arrow 0.2 s later. That is remembered for each song, and is in the settings too |
 | Drag a part | Moves it. The clock, the list, the words with their cover, and the player each go anywhere |
 | **Aa** | The next style |
 | Click the cover | Looks through the covers of the last songs |
-| Click a song in the list, or a cover | Plays it. If it is not on the album that plays and the music does not come from Spotify, it is looked for on YouTube Music in your browser |
-| Turn the mouse wheel over the list | The other songs of the album |
+| **Album**, **Up next**, **Recent**, **Top** | The songs of the album, what Spotify plays next, what you played last, and what you played most |
+| Click a song in a list, or a cover | Plays it. If Spotify is closed, it opens first. Music that does not come from Spotify is looked for on YouTube Music in your browser |
+| Turn the mouse wheel over the list | The other songs in it |
 | The magnifier over the list | Type a song or a singer, and click a result to play it. The arrows and **Enter** work too, and **Esc** closes it |
 | The screen with an arrow | Moves all of it to the next screen, if there are several |
 
 In Skylight, click Desktop lyrics under **Settings > Plugins** for the screen, the style, left, middle or right, which parts
 show, and how dark the wallpaper gets.
+
+## Spotify
+
+There is nothing to set up: no account to connect, no key and no client ID. The Spotify app comes with a small command line
+tool, and this plugin uses it to search, to play the song you click, and to see what comes next. It works with whoever is
+logged in to the app. Spotify made it, and your password never comes near this plugin.
+
+- It needs the Spotify app on this PC, and Spotify Premium to pick single songs.
+- An older Spotify may lack the tool. Then songs are given to it as links, which some versions open without playing. Update Spotify to change that.
+- **Recent** and **Top** ask Spotify first. It does not answer for every account. Then they show what was played on this PC while the lyrics were on.
 
 ## Glass
 
@@ -37,10 +48,10 @@ colours behind it, the bend at the edge, the outline and the light from above.
 
 - **The title, the artist and the length of each song go to [lrclib.net](https://lrclib.net)**, a free collection of lyrics that Skylight uses too. Nothing says who you are, but it sees your internet address as any website does.
 - That is for all that plays, so also the title of a video in your browser.
-- **The title, the artist and the album also go to Apple's music search (itunes.apple.com)**, for the songs of the album. Turn the list off, and they do not.
-- **What you type in the search goes to Apple's music search** too, a moment after you stop typing. The small covers of the results come from Apple's picture servers (mzstatic.com).
-- With Spotify, the titles, artists and albums of those songs and results go to [ListenBrainz](https://listenbrainz.org), which knows their links. They are what makes a click play one.
-- The last 8 songs and their covers are kept on this PC in `%APPDATA%\Skylight\desktop-lyrics`, for the list. Videos without lyrics are left out of it. Delete the folder to forget them.
+- **The title, the artist and the album also go to Apple's music search (itunes.apple.com)**, for the songs of the album. Turn the lists off, and they do not.
+- **What you type in the search goes to Spotify** through its app, a moment after you stop typing. If Spotify is closed or finds nothing, it goes to Apple's music search. The small covers come from the picture servers of the two (i.scdn.co and mzstatic.com).
+- Only with an older Spotify, the titles, artists and albums of the songs in the lists go to [ListenBrainz](https://listenbrainz.org), which knows their links.
+- The last 200 songs, how often each was played, and their covers are kept on this PC in `%APPDATA%\Skylight\desktop-lyrics`, for **Recent** and **Top**. Videos without lyrics are left out. Turn the lyrics off and delete `plays.json` and `recent.json` there to forget them.
 - It sends nothing else, unless you click a song that has to be looked for.
 
 ## Good to know
@@ -50,10 +61,9 @@ colours behind it, the bend at the edge, the outline and the light from above.
 - It moves if **Animations** is on in Skylight, also when they are off in Windows. The parts lean towards the mouse while it is over that screen.
 - It comes in softly when you go back to the desktop. It draws only while some of the desktop can be seen, and rests when the music is paused.
 - It lies above the icons on your desktop. They can still be clicked wherever there is no part of it.
-- Windows has no way to ask for one song, only for the next and the one before. So a click steps to it through the album, and no window opens.
-- That cannot work with shuffle on, in a playlist, or for a song of another album. Then Spotify gets a link to it. Its window may show for a moment, and is put back at once.
-- If Spotify still does not play it, the list says so.
-- Results of the search that seem not to be on Spotify are dim.
+- A song that comes up soon is stepped to, so the album or playlist goes on after it. Any other plays on its own, and then Spotify goes on with songs like it.
+- A song counts for **Top** once you heard 30 seconds of it.
+- If a song cannot be played, the list says why.
 - The search takes the keyboard only while it is open.
 - It goes away when you close Skylight, and stops when you turn the plugin off.
 

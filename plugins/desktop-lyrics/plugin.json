@@ -2,7 +2,7 @@
   "name": "Desktop lyrics",
   "description": "The words of the song that plays, on your desktop or the whole screen",
   "author": "PromSereyreaksa",
-  "version": "0.3",
+  "version": "0.4",
   "website": "https://github.com/COPPSARY/skylight-plugins",
   "command": {
     "windows": [
@@ -85,6 +85,18 @@
       "default": "middle"
     },
     {
+      "id": "sooner",
+      "type": "button",
+      "label": "Words come too late",
+      "note": "Moves them 0.2 s sooner, for the song that plays. It is remembered"
+    },
+    {
+      "id": "later",
+      "type": "button",
+      "label": "Words come too early",
+      "note": "Moves them 0.2 s later"
+    },
+    {
       "id": "reset",
       "type": "button",
       "label": "Put everything back",
@@ -108,9 +120,9 @@
     {
       "id": "list",
       "type": "switch",
-      "label": "Songs of the album",
+      "label": "Song lists",
       "default": true,
-      "note": "The last songs, if the album is not known"
+      "note": "The album, what comes next, and what you played last and most"
     },
     {
       "id": "bar",
