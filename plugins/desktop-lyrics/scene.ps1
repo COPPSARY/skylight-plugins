@@ -25,7 +25,7 @@ public class Scene {
     // How soon it has to be drawn again: 2 at once, 1 every other time, 0 not at all.
     public int Pace;
     double last, sway, thick, tx, ty; Col[] ink = (Col[])Inks.None.Clone(); static readonly Col White = new Col(1, 1, 1), Black = new Col(0, 0, 0);
-    readonly Ani desk = new Ani(1), room = new Ani(1), black = new Ani(0), flying = new Ani(0), page = new Ani(0), paged = new Ani(0), bar = new Ani(0, 0), barOn = new Ani(1), say = new Ani(1), sayAt = new Ani(50, 0), there = new Ani(0), wallOn = new Ani(0), light = new Ani(0), pick = new Ani(0);
+    readonly Ani desk = new Ani(1), room = new Ani(1), black = new Ani(0), flying = new Ani(0), page = new Ani(0), paged = new Ani(0), bar = new Ani(0, 0), barOn = new Ani(1), say = new Ani(1), sayAt = new Ani(50, 0), there = new Ani(0), idle = new Ani(0), wallOn = new Ani(0), light = new Ani(0), pick = new Ani(0);
     List<Block> blocks = new List<Block>(); Word[] sheet; List<Put> small_ = new List<Put>(), large = new List<Put>(), smallOld = new List<Put>(), largeOld = new List<Put>(); double turned = -9999; int shown = -1; Word[] of; RectangleF from = new RectangleF(1000, 360, 430, 400);
     readonly double[][] dust = new double[70][];
 
@@ -133,7 +133,7 @@ public class Scene {
         bool l = look.place == "left", r = look.place == "right";
         switch (piece) { case "clock": return new PointF(770, 62); case "queue": return new PointF(l ? 1294 : 196, 338); case "main": return new PointF(l ? 110 : r ? 850 : 640, 398); default: return new PointF(l ? 110 : r ? 850 : 640, 822); }
     }
-    static SizeF Size(string piece) { switch (piece) { case "clock": return new SizeF(380, 273); case "queue": return new SizeF(430, 600); case "main": return new SizeF(1010, 400); default: return new SizeF(1000, 70); } }
+    static SizeF Size(string piece) { switch (piece) { case "clock": return new SizeF(380, 273); case "queue": return new SizeF(430, 642); case "main": return new SizeF(1010, 400); default: return new SizeF(1000, 70); } }
     public PointF Place(string piece) { var p = Home(piece); PointF d; return moved.TryGetValue(piece, out d) ? Fit(piece, p.X + d.X, p.Y + d.Y) : p; }
     static PointF Fit(string piece, double x, double y) { var s = Size(piece); return new PointF((float)Clamp(x, 20, 1900 - s.Width * (piece == "queue" ? .7 : 1)), (float)Clamp(y, 48, 1020 - s.Height)); }
     public void Drag(string piece, double x, double y) { var h = Home(piece); var p = Fit(piece, x, y); moved[piece] = new PointF(p.X - h.X, p.Y - h.Y); }
@@ -169,7 +169,7 @@ public class Scene {
         for (int i = 0; i < 3; i++) { var c = Mix(ink[i], want[i], f); if (Math.Abs(c.r - want[i].r) + Math.Abs(c.g - want[i].g) + Math.Abs(c.b - want[i].b) > .01) settle = true; ink[i] = c; }
         double thickTo = full && Style == 0 ? 1 : 0; thick += (thickTo - thick) * (1 - Math.Exp(-dt / 260)); if (Math.Abs(thick - thickTo) > .004) settle = true;
         if (Ani.Calm) mx = my = 0; double lag = 1 - Math.Exp(-dt / 240); tx += (mx - tx) * lag; ty += (my - ty) * lag; if (Math.Abs(tx - mx) + Math.Abs(ty - my) > .004) settle = true;
-        there.To(500, song == null ? 0 : 1); light.To(900, look.glow && song != null ? 1 : 0); barOn.To(600, song != null && (full ? !quiet : look.bar) ? 1 : 0); say.To(500, browse ? 0 : 1); sayAt.To(900, browse ? -300 : 50, browse ? 1 : 0);
+        there.To(500, song == null ? 0 : 1); idle.To(500, song == null && Link != Spotify.Is.Unknown ? 1 : 0); light.To(900, look.glow && song != null ? 1 : 0); barOn.To(600, song != null && (full ? !quiet : look.bar) ? 1 : 0); say.To(500, browse ? 0 : 1); sayAt.To(900, browse ? -300 : 50, browse ? 1 : 0);
         bool fresh = Here && come <= 0; if (come < Arrive && Here || come > 0 && !Here) { come = Clamp(come + Math.Min(dt, 34) * (Here ? 1 : -Arrive / Leave), 0, Arrive); Ani.Moving = true; } g.Seen = Glide(come / 620);
         Speak(now); if (fresh) { blocks.RemoveAll(b => b.gone > 0); smallOld = new List<Put>(); largeOld = new List<Put>(); }
 
@@ -184,11 +184,12 @@ public class Scene {
             var eye = flat.Move(960, 540, 0).Size(k, k).Move(-960, -540, 0).Mul(Mat.Eye(960, 507.6, 1150));
             var world = eye.Move(960, 540, 0).TurnY(tx * 3.2).TurnX(-ty * 2.2).Move(-960, -540, 0);
             if (look.clock) Clock(world.Move(0, (Come(0) - 1) * 18, 0)); if (look.list) Queue(world.Move((1 - Come(80)) * (look.place == "left" ? 44 : -44), 0, 0)); if (there[0] > 0 && song != null) { g.Alpha = desk[0] * there[0]; Main(world.Move(0, (1 - Come(140)) * 26, 0), now); }
+            g.Alpha = desk[0]; if (idle[0] > 0) Idle(world.Move(0, (1 - Come(140)) * 26, 0), now);
             g.Alpha = 1;
         }
         if (flying[0] > 0 && song != null) { g.Alpha = flying[0]; Fly(dt); }
         if (page[0] > 0 && song != null) Page();
-        g.Alpha = 1; if (barOn[0] > 0 && song != null) Bar();
+        g.Alpha = 1; if (barOn[0] > 0 && song != null) Bar(); if (full && Note != null) Say(new Mat(), Note, wide / 2, tall * .08, tall * .026, true, White, .9, wide * .6, 1, .7);
         g.End(ink[0], ink[1], ink[2], every); Ahead(); Sweep();
         bool words = playing && song != null && song.words.Any(w => clock > w.at - 270 && clock < w.at + Math.Max(380, w.takes + 380));
         Pace = Ani.Moving || settle || words || playing && full || blocks.Any(b => b.gone > 0) ? 2 : playing || Typing ? 1 : 0;
@@ -211,6 +212,8 @@ public class Scene {
     }
 
     // The songs of the album from the one that plays on, those that were played last, or what was searched for.
+    // Tab says which: 0 the album, 1 what comes next, 2 played last, 3 played most. Those of 1 to 3 are in Tabbed, and Sub says where they are from. Doing is what the song that was clicked waits for.
+    public int Tab, TabbedBy; public List<Row> Tabbed = new List<Row>(); public string Sub = "", Doing; public Spotify.Is Link; static readonly string[] Tabs = { "Album", "Up next", "Recent", "Top" }, Heads = { "", "Up next", "Recently played", "Most played" };
     public List<Row> Lines = new List<Row>(); public Row Going; object listed; readonly Ani seen = new Ani(1), find = new Ani(0), thumb = new Ani(0);
     public bool Searching, Typing; public string Query = "", Finding = ""; public List<Row> Results; public int Picked = -1; public double TypedAt;
     // rolled is where the list should be, in rows, and at_ where it is. It follows like something heavy on a spring. Past an end it gives a little, and comes back.
@@ -229,6 +232,7 @@ public class Scene {
     }
     bool Order() {
         Lines.Clear(); if (Searching) { if (Results != null) Lines.AddRange(Results); else if (Query.Trim().Length == 0) foreach (var s in Recent.All) Lines.Add(s.Row); return false; }
+        if (Tab > 0) { if (Tab == 1 && song != null) Lines.Add(song.Row); Lines.AddRange(Tabbed); return Tab == 1 && song != null; }
         var album = song == null ? null : song.list; if (album == null) { foreach (var s in Recent.All) Lines.Add(s.Row); return song != null && Recent.All.Count > 0 && Recent.All[0] == song; }
         int at = At(album, song); if (at < 0) Lines.Add(song.Row); for (int i = 0; i < album.rows.Count; i++) Lines.Add(album.rows[(Math.Max(0, at) + i) % album.rows.Count]); return true;
     }
@@ -245,19 +249,27 @@ public class Scene {
         if (hover == "unsearch") g.Plate(m, 388, 7, 36, 36, 18, White, .19); Icon(m, "close", new[] { "M6 6L18 18", "M18 6L6 18" }, 24, 397, 16, 18, .85); Touch("unsearch", "queue", m, 384, 5, 44, 40);
     }
     void Queue(Mat world) {
-        bool on = Order(); if (Lines.Count == 0 && !Searching) return; var album = song == null || Searching ? null : song.list; object now = Searching && Results != null ? Results : album == null ? (object)Recent.All : album;
+        bool on = Order(); if (Lines.Count == 0 && !Searching && Tab == 0) return; var album = song == null || Searching || Tab > 0 ? null : song.list; object now = Searching && Results != null ? Results : !Searching && Tab > 0 ? Tabs[Tab] : album == null ? (object)Recent.All : album; bool last_ = album == null && Tab == 0;
         if (now != listed) { listed = now; foreach (var r in Lines) r.placed = false; seen.Set(0); seen.To(Searching ? 450 : 800, 1); rolled = at_ = speed = 0; }
         bool right = look.place == "left"; var p = Place("queue"); double side = right ? 430 : 0, had = g.Alpha, shown = had * seen[0], f = find.To(520, Searching ? 1 : 0)[0];
         var m = world.Move(p.X + side, p.Y + 270, 70).TurnY(right ? -42 : 42).Move(-side, -270, 0); Touch("queue", "queue", m, 0, 0, 430, 56);
         if (f < 1) {
-            g.Alpha = shown * Clamp(1 - f * 1.6, 0, 1); double left = 16, wide = 370; if (album == null) { left = 96; for (int i = Math.Min(3, Recent.All.Count) - 1; i >= 0; i--) Art(m, Recent.All[i], 16 + (2 - i) * 15, (2 - i) * 7, 34, 34, 6, 1, 1); }
-            Say(m, album == null ? "Recently played" : album.name, left, 13, 21, true, White, 1, wide - left, 0, .7);
-            Say(m, Note != null ? Note : album == null ? "Pick one to hear it again" : album.real ? album.by + "  \u00b7  " + album.rows.Count + " songs" : album.by, left, 38, 16, false, White, .75, wide - left, 0, .7);
+            g.Alpha = shown * Clamp(1 - f * 1.6, 0, 1); double left = 16, wide = 370; if (last_) { left = 96; for (int i = Math.Min(3, Recent.All.Count) - 1; i >= 0; i--) Art(m, Recent.All[i], 16 + (2 - i) * 15, (2 - i) * 7, 34, 34, 6, 1, 1); }
+            Say(m, Tab > 0 ? Heads[Tab] : last_ ? "Recently played" : album == null ? "" : album.name, left, 13, 21, true, White, 1, wide - left, 0, .7);
+            Say(m, Note != null ? Note : Tab > 0 ? Sub : album == null ? "Pick one to hear it again" : album.real ? album.by + "  \u00b7  " + album.rows.Count + " songs" : album.by, left, 38, 16, false, White, .75, wide - left, 0, .7);
             g.Alpha = had * Clamp(1 - f * 2, 0, 1); if (hover == "search") g.Plate(m, 384, 5, 40, 40, 20, White, .19); Icon(m, "search", Glass_, 24, 393, 14, 22, .95); if (!Searching) Touch("search", "queue", m, 382, 3, 44, 44);
+        }
+        // The other lists. What is below them moves up while something is searched for.
+        if (f < 1) {
+            g.Alpha = had * Clamp(1 - f * 2, 0, 1); double x = 12;
+            for (int i = 0; i < 4; i++) {
+                double w = new[] { 72, 84, 78, 56 }[i]; string id = "tab:" + i; if (i == Tab || hover == id) g.Plate(m, x, 60, w, 28, 14, White, i == Tab ? .24 : .12);
+                Say(m, Tabs[i], x + w / 2, 73, 15, i == Tab, White, i == Tab ? 1 : .75, w, 1, .7); if (!Searching) Touch(id, "queue", m, x, 58, w, 32); x += w + 6;
+            }
         }
         if (f > 0) Field(m, f, had);
         string status = !Searching ? "" : Note ?? Finding; g.Alpha = had * f; if (status.Length > 0) Say(m, status, 18, 70, 16, false, White, .75, 400, 0, .7);
-        pick.To(Searching ? 260 : 900, on ? 1 : 0); g.Alpha = had;
+        m = m.Move(0, 42 * (1 - f), 0); pick.To(Searching ? 260 : 900, on ? 1 : 0); g.Alpha = had;
         if (pick[0] > 0) {
             var up = m.Move(0, 0, 34); g.Alpha = had * pick[0]; g.Shadow(up, -12, 82, 470, 80, 17, 40, .6);
             if (look.panes) g.Glass(up, -12, 60, 470, 80, 17, Glass(), 1, Behind);
@@ -272,10 +284,28 @@ public class Scene {
             double a = top ? 1 : Clamp(1 + (y - first) / 50, 0, 1) * (1 - Clamp((y - 280) / 260, 0, 1) * (.25 + .75 * more)); if (y > 420) a *= Clamp((540 - y) / 120, 0, 1); if (a < .02) continue;
             var row = m.Move(0, 0, top ? 36 : 0); string id = "row:" + i; if (hover == id || s == Going || Searching && i == Picked) g.Plate(row, 0, y, 430, 62, 14, White, (hover == id && s != Going ? .1 : .2) * a);
             if (s.none) a *= .4; var cover = top ? song : s.song ?? s.art; if (cover != null) Art(row, cover, 18, y + 7, 48, 48, 7, 1, a); else Say(row, s.no.ToString(), 42, y + 31, 18, true, White, .6 * a, 60, 1, .7);
-            Say(row, s.title, 84, y + 19, 20, true, White, a, 330, 0, top ? 0 : .7); Say(row, s.by, 84, y + 43, 16, false, White, .75 * a, 330, 0, top ? 0 : .7); if (a > (s.none ? .12 : .3)) Touch(id, "queue", row, 0, y, 430, 62);
+            Say(row, s.title, 84, y + 19, 20, true, White, a, 330, 0, top ? 0 : .7); Say(row, s == Going && Doing != null ? Doing : s.by, 84, y + 43, 16, false, White, .75 * a, 330, 0, top ? 0 : .7); if (a > (s.none ? .12 : .3)) Touch(id, "queue", row, 0, y, 430, 62);
         }
         thumb.To(thumb[0] < .5 && last - rolledAt < 900 ? 200 : 500, most > 0 && last - rolledAt < 900 ? 1 : 0); if (last - rolledAt < 1000) Ani.Moving = true;
         if (thumb[0] > 0) { double all = 352 + 62 - first, big = all * all / (all + most * 66), sunk = Math.Abs(over) * 40; big = Math.Max(24, big - sunk); g.Alpha = had * thumb[0]; g.Plate(m, right ? -9 : 436, first + (all - big) * (most > 0 ? held / most : 0), 4, big, 2, White, .45); }
+        g.Alpha = had;
+    }
+
+    // Where the words are, while nothing plays: what the matter is, and a button for it.
+    void Idle(Mat world, double now) {
+        var p = Place("main"); var m = world.Move(p.X + 235, p.Y + 110, 0); string title = "Nothing is playing", text = "Go on where you were, or pick a song", button = "Play"; double had = g.Alpha; g.Alpha = had * idle[0];
+        switch (Link) {
+            case Spotify.Is.Closed: title = "Spotify is closed"; text = "Pick a song and it opens by itself. Other music apps work too"; button = "Open Spotify"; break;
+            case Spotify.Is.Opening: title = "Opening Spotify\u2026"; text = "This takes a few seconds"; button = null; break;
+            case Spotify.Is.LoggedOut: title = "Log in to Spotify first"; text = "Then come back here"; button = "Show Spotify"; break;
+            case Spotify.Is.Missing: case Spotify.Is.Old: text = "Play a song in any app"; button = null; break;
+        }
+        if (Note != null) text = Note; else if (Doing != null && Going != null && Link != Spotify.Is.Opening) text = Going.title;
+        g.Shadow(m, 0, 24, 540, 148, 26, 44, .5); g.Glass(m, 0, 0, 540, 148, 26, Glass(), 1, Behind); Touch("idle", "main", m, 0, 0, 540, 148); double most = button == null ? 480 : 330;
+        Icon(m, "note", new[] { "M9 18L9 6L19 4L19 16", "*M9 18Q9 20.500 6.500 20.500Q4 20.500 4 18.500Q4 16.500 6.500 16.500Q9 16.500 9 18Z", "*M19 16Q19 18.500 16.500 18.500Q14 18.500 14 16.500Q14 14.500 16.500 14.500Q19 14.500 19 16Z" }, 24, 24, 20, 22, .85);
+        Say(m, title, 58, 31, 21, true, White, 1, most - 20, 0, 0); Say(m, text, 26, 72, 16, false, White, .75, 488, 0, 0);
+        if (Link == Spotify.Is.Opening) { double at = (now / 1300) % 1, a = Ani.Calm ? 0 : Glide(at); g.Plate(m, 26, 114, 488, 4, 2, White, .19); g.Plate(m, 26 + a * 368, 114, 120, 4, 2, White, .95); if (!Ani.Calm) Ani.Moving = true; }
+        if (button != null) { double w = button.Length * 8.6 + 44; var b = m.Move(516 - w, 97, 14); g.Plate(b, 0, 0, w, 36, 18, White, hover == "connect" ? 1 : .88); Say(b, button, w / 2, 17, 15, true, Col.Hex(0x101116), 1, w, 1, 0); Touch("connect", "main", b, 0, 0, w, 36); }
         g.Alpha = had;
     }
 
@@ -298,7 +328,7 @@ public class Scene {
             if (look.style == 0) { var b = m.Move(924, 186, z).TurnY(-30 - 30 * turned).Move(-640, -220, 0); Ball(b, now); if (!browse) Touch("say", "main", b, 70, 40, 500, 360); }
             else { var b = m.Move(826, 160, z).TurnY(-24 - 36 * turned).Move(-430, -200, 0); Plain(b, small_, smallOld); from = Box(b); if (!browse) Touch("say", "main", b, 0, 0, 430, 400); }
         }
-        g.Alpha = had;
+        g.Alpha = had; if (Note != null && !look.list) Say(m, Note, 868, 336, 16, false, White, .85, 420, 1, .7);
         string[] ids = screens > 1 ? new[] { "screen", "style", "browse", "open" } : new[] { "style", "browse", "open" };
         for (int k = 0; k < ids.Length; k++) {
             int i = k + 3 - ids.Length; var r = m.Move(846 + i * 54, 350, 20); g.Glass(r, 0, 0, 44, 44, 22, hover == ids[k] ? Mix(Glass(), White, .2) : Glass(), 1, Behind);
@@ -434,8 +464,8 @@ public class Scene {
     const double Apart = 2.1;
     int WordAt(double c) { int lo = 0, hi = of.Length - 1; while (lo < hi) { int mid = (lo + hi + 1) / 2; if (of[mid].at <= c) lo = mid; else hi = mid - 1; } return lo; }
     public double Spot(double c) {
-        // Several quick words may be on their way at once.
-        int k = WordAt(c), first = Math.Max(0, k - 4); double p = first - 1; for (int j = first; j < k + 5 && j < of.Length; j++) p += Glide((c - of[j].at) / Clamp(of[j].takes * 1.7, 420, 900) + .55);
+        // Several quick words may be on their way at once. Each is there when it is sung, so it leaves for that a little before.
+        int k = WordAt(c), first = Math.Max(0, k - 4); double p = first - 1; for (int j = first; j < k + 5 && j < of.Length; j++) { double takes = Clamp(Math.Min(of[j].takes, j > 0 ? of[j].at - of[j - 1].at : 9999) * .9, 240, 460); p += Glide((c - of[j].at - 100) / takes + 1); }
         return p * .82 + .18 * (k + Clamp((c - of[k].at) / of[k].takes, 0, 1));
     }
     double Side(double q) { int i = (int)Clamp(Math.Floor(q), 0, of.Length - 1), j = Math.Min(i + 1, of.Length - 1); return .72 * (of[i].x + (of[j].x - of[i].x) * Glide(q - i)); }
@@ -444,12 +474,13 @@ public class Scene {
         if (of == null || of.Length == 0) return; double p = Spot(clock), was = Spot(clock - 55), go = p - was, vx = 960, vy = 296 + Math.Sin(sway / 2900) * 8; int i0 = (int)Clamp(Math.Floor(p), 0, of.Length - 1); if (!playing || Ani.Calm) { was = p; go = 0; }
         Col near = Mix(ink[0], White, .8), far = Mix(ink[1], White, .35); g.Add = true;
         for (int i = Math.Min(of.Length - 1, i0 + 5); i >= Math.Max(0, i0 - 1); i--) {
-            var w = of[i]; var l = Letters("fly", Bare(w.t)); double L = l.wide * .25 + 40, zz = 1 + (i - p) * Apart, za = 1 + (i - was) * Apart, px = Math.Abs(1 / Clamp(zz, .12, 99) - 1 / Clamp(za, .12, 99)) * (345 + L / 2);
+            // Khmer goes far above and below its line, so fewer words are shown behind each other, and a little higher.
+            var w = of[i]; bool tall = Shapes.Khmer(w.t); double low = tall ? 290 : 345; var l = Letters("fly", Bare(w.t)); double L = l.wide * .25 + 40, zz = 1 + (i - p) * Apart, za = 1 + (i - was) * Apart, px = Math.Abs(1 / Clamp(zz, .12, 99) - 1 / Clamp(za, .12, 99)) * (low + L / 2);
             int n = (int)Math.Round(Clamp(px / (zz > 1.5 ? 1.6 : 6), 1, zz < .6 ? 26 : 44));
             for (int s = 0; s < n; s++) {
                 double q = was + go * (n > 1 ? s / (n - 1.0) : 1), z = 1 + (i - q) * Apart; if (z < .09 || z > 10.5) continue;
-                double k = Math.Min(1, 1500 / L) / z, dist = (z - 1) / Apart, fade = dist < .15 ? 1 : Clamp(1.02 - dist * .25, 0, 1), a = fade / n * (z < .5 ? Clamp((z - .09) * 2.6, 0, 1) : 1); if (a <= 0) continue;
-                g.Letters(flat.Move(vx + (w.x - Side(q)) / z, vy + 345 / z, 0).Turn(w.turn).Size(k, k), l.sharp, -L / 2 + 20 + l.x * .25, 65 + l.y * .25, l.w * .25, l.h * .25, Mix(near, far, Clamp(dist * 1.6, 0, 1)), a, 0);
+                double k = Math.Min(1, 1500 / L) / z, dist = (z - 1) / Apart, fade = dist < .15 ? 1 : Clamp(1.02 - dist * (tall ? .45 : .25), 0, 1), a = fade / n * (z < .5 ? Clamp((z - .09) * 2.6, 0, 1) : 1); if (a <= 0) continue;
+                g.Letters(flat.Move(vx + (w.x - Side(q)) / z, vy + low / z, 0).Turn(w.turn).Size(k, k), l.sharp, -L / 2 + 20 + l.x * .25, 65 + l.y * .25, l.w * .25, l.h * .25, Mix(near, far, Clamp(dist * 1.6, 0, 1)), a, 0);
             }
         }
         double move = playing && !Ani.Calm ? dt * .00035 + Math.Abs(go) * dt / 55 * 1.1 : 0;

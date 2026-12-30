@@ -7,6 +7,13 @@ HERE = Path(__file__).resolve().parent
 HOME = Path(os.environ["APPDATA"]) / "Skylight" / "desktop-lyrics"
 NAME = "SkylightDesktopLyrics"
 SETTINGS = {"id": "settings", "label": "Settings"}
+# While nothing plays: how it is with Spotify, what to do, and the button for it.
+SPOTIFY = {
+    "closed": ("Spotify is closed", "Open it, or play a song in any app", "Open Spotify"),
+    "opening": ("Opening Spotify", "This takes a few seconds", None),
+    "loggedout": ("Log in to Spotify first", "Then play a song", "Show Spotify"),
+    "ready": ("Nothing is playing", "Play a song in any app", "Play"),
+}
 
 
 def runs():
@@ -79,7 +86,7 @@ def act(what):
         return card(True, {}, "")
     if what == "quit":
         hidden.touch()
-    if what in ("open", "reset", "quit") and runs():
+    if what in ("open", "reset", "quit", "spotify", "sooner", "later") and runs():
         write("order", what)
     if what == "quit":
         ended()
@@ -100,7 +107,9 @@ def card(on, song, trouble):
         return {"title": "Desktop lyrics", "text": "Off", "icon": "note", "lines": lines, "actions": [{"id": "start", "label": "Turn on"}, SETTINGS]}
     off = {"id": "quit", "label": "Turn off"}
     if not title:
-        return {"title": "Desktop lyrics", "text": "On your desktop", "color": "#30d158", "icon": "note", "lines": ["Play a song in any app"], "actions": [SETTINGS, off]}
+        text, line, button = SPOTIFY.get(song.get("spotify"), ("On your desktop", "Play a song in any app", None))
+        return {"title": "Desktop lyrics", "text": text, "color": "#30d158", "icon": "note", "lines": [line],
+                "actions": ([{"id": "spotify", "label": button}] if button else []) + [SETTINGS, off]}
     found = {"found": "On your desktop", "none": "No synced lyrics for this one", "failed": "The lyrics could not be reached"}.get(song.get("lyrics"), "Looking for the lyrics")
     return {"title": title, "text": found, "color": "#30d158" if song.get("lyrics") == "found" else "#ff9f0a", "icon": "note", "lines": [by] if by else [],
             "actions": [{"id": "open", "label": "Whole screen"}, SETTINGS, off]}

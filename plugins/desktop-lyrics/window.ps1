@@ -109,8 +109,8 @@ public static class App {
 
     // --- What the part that asks Windows for the song says, on a thread of its own.
     class News { public string title, by, app, album, key; public byte[] jpeg; public Bitmap cover; public Col[] ink; public int no; public double length, at, stamp; public bool playing, shuffled, none; }
-    static readonly object gate = new object(); static News news; static readonly Queue<string> orders = new Queue<string>(); static readonly AutoResetEvent bell = new AutoResetEvent(false);
-    public static volatile bool Over; static double zero, aim; static Song now; static double asked; static bool playing, shuffled;
+    static readonly object gate = new object(); static News news; static readonly Queue<string> orders = new Queue<string>(); static readonly AutoResetEvent bell = new AutoResetEvent(false), look = new AutoResetEvent(false);
+    public static volatile bool Over; public static volatile string Chosen; static double zero, aim; static Song now; static double asked; static bool playing, shuffled;
     public static void Put(string title, string by, string app, string album, int no, byte[] art, double length, double at, bool playing, bool shuffled) {
         var n = new News { title = title, by = by, app = app, album = album ?? "", no = no, length = length, at = at * 1000, stamp = Now, playing = playing, shuffled = shuffled };
         // The cover is read and measured here, as that takes longer than the picture on the screen may.
@@ -119,35 +119,90 @@ public static class App {
     }
     public static void None() { lock (gate) news = new News { none = true }; }
     // Waits for something to do with the song.
-    public static string Order() { lock (gate) if (orders.Count > 0) return orders.Dequeue(); bell.WaitOne(goes != null ? 120 : seen ? 500 : 2000); lock (gate) return orders.Count > 0 ? orders.Dequeue() : ""; }
-    static void Ask(string what) { lock (gate) orders.Enqueue(what); bell.Set(); }
+    public static string Order() { lock (gate) if (orders.Count > 0) return orders.Dequeue(); bell.WaitOne(1000); lock (gate) return orders.Count > 0 ? orders.Dequeue() : ""; }
+    // Waits until it is time to look at the song again. Often after a click, until that is seen.
+    public static void Rest() { look.WaitOne(Now < hurry ? 60 : seen || full_ ? 250 : 2000); }
+    static double hurry = -9999;
+    static void Ask(string what) { lock (gate) orders.Enqueue(what); hurry = Now + 2500; bell.Set(); look.Set(); }
+
+    // --- What a click does is shown at once. What Windows says counts again when it has seen it too, or after two seconds.
+    const double Trust = 2000; static bool expect; static double expected = -9999, guessed = -9999; static string guess, guessFrom; static Spotify.Coming coming; static string comingFor;
+    static void Toggle() {
+        if (now == null) { Connect(); return; } double at = Clock_; expect = !playing; expected = Now + Trust; playing = scene.playing = expect; zero = aim = expect ? at - Now : at; scene.clock = at; dirty = true; Ask(expect ? "resume" : "pause");
+    }
+    static double Clock_ { get { return double.IsNaN(scene.clock) ? 0 : scene.clock; } }
+    static void Next() {
+        Ask("next"); if (now == null || coming == null || comingFor != now.title || coming.rows.Count == 0) return; var r = coming.rows[0]; if (r.title == now.title) return;
+        if (guess == null || Now > guessed) guessFrom = now.title; coming.rows.RemoveAt(0); foreach (var o in coming.rows) o.no--; guess = comingFor = r.title; guessed = Now + Trust; if (scene.Tab == 1 && scene.Tabbed.Count > 0) scene.Tabbed = scene.Tabbed.Skip(1).ToList();
+        var s = new Song { title = r.title, by = r.by, app = now.app, id = r.id }; if (r.art.cover != null) { s.cover = r.art.cover; s.coverKey = r.art.coverKey; s.ink = Inks.Of(s.cover); } Enter(s); zero = aim = -Now; scene.clock = 0; playing = scene.playing = true; expect = true; expected = Now + Trust;
+    }
+    static void Before() { Ask("prev"); if (now != null && Clock_ > 3000) { scene.clock = 0; zero = aim = playing ? -Now : 0; settle = Now + 700; } dirty = true; }
+    static double settle = -9999;
 
     static readonly string[] Browsers = { "brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc", "zen", "308046B0AF4A39CB" };
     static bool Browser(string app) { return Browsers.Any(b => app.IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0); }
 
+    // Another song is on the screen from here on.
+    static void Enter(Song s) { now = s; now.Shift(Plays.Shift(s)); now.state = ""; now.words = new Word[0]; now.lines = new Line[0]; now.heard = Now; asked = 0; zero = double.NaN; sought = false; heard = 0; scene.song = now; dirty = true; }
+    // It really plays, so it belongs to the last songs. A video only does once it has lyrics.
+    static void Belongs() { if (Recent.All.Contains(now) || !Browser(now.app) || now.state == "found") { Recent.First(now); Plays.Seen(now); Recent.Save(); if (scene.Tab == 2) Fill(); } }
+    static double heard, listened;
     static void Listen() {
-        News n; lock (gate) { n = news; news = null; }
-        if (n != null && n.none) { if (now != null) { now = null; scene.song = null; playing = scene.playing = false; Tell(); } dirty = true; }
-        else if (n != null) {
-            if (now == null || now.title != n.title || now.by != n.by) {
-                now = Recent.All.FirstOrDefault(s => s.title == n.title && s.by == n.by) ?? new Song { title = n.title, by = n.by }; now.app = n.app; now.state = ""; now.words = new Word[0]; now.lines = new Line[0]; now.heard = Now; asked = 0; zero = double.NaN; sought = false;
-                scene.song = now; if (Recent.All.Contains(now) || !Browser(n.app)) { Recent.First(now); Recent.Save(); } Tell();
+        double since = Math.Min(1500, Now - listened); listened = Now; if (scene.Link != Spotify.State) { bool ready = Spotify.State == Spotify.Is.Ready; scene.Link = Spotify.State; Tell(); if (ready) { asks = Now; Fill(); if (scene.Query.Trim().Length > 0) Search.For(scene.Query); } }
+        News n; lock (gate) { n = news; news = null; } bool guessing = guess != null && Now < guessed; if (!guessing) guess = null;
+        if (n != null && n.none) { if (now != null && !guessing) { now = null; scene.song = null; playing = scene.playing = false; coming = null; Tell(); Fill(); } }
+        else if (n != null && !(guessing && n.title != guess && n.title == guessFrom)) {
+            if (guess != null && now != null && n.title == guess) { now.by = n.by; now.app = n.app; now.Shift(Plays.Shift(now)); guess = null; Belongs(); Tell(); asks = Now + 500; }
+            else if (now == null || now.title != n.title || now.by != n.by) {
+                guess = null; var s = Recent.All.FirstOrDefault(o => o.title == n.title && o.by == n.by) ?? new Song { title = n.title, by = n.by }; s.app = n.app; Enter(s); Belongs(); Tell(); asks = Now + 500;
             }
-            if (n.cover != null && n.key != now.coverKey) { now.cover = n.cover; now.jpeg = n.jpeg; now.coverKey = n.key; now.ink = n.ink; if (Recent.All.Contains(now)) Recent.Save(); }
-            now.no = n.no; shuffled = n.shuffled; if (n.album.Length > 0 && n.album != now.album) { now.album = n.album; now.list = null; sought = false; if (Recent.All.Contains(now)) Recent.Save(); }
-            double at = n.at - n.stamp; if (!n.playing) { zero = aim = at; scene.clock = n.at; } else { aim = at; if (double.IsNaN(zero) || Math.Abs(at - zero) > 350 || !playing) zero = at; }
-            if (n.length > 0 && Math.Abs(n.length - now.length) > .5) { bool new_ = Math.Abs(n.length - now.length) > 2; now.length = n.length; if (new_) asked = 0; }
-            playing = scene.playing = n.playing; dirty = true;
+            if (n.cover != null && n.key != now.coverKey) { now.cover = n.cover; now.jpeg = n.jpeg; now.coverKey = n.key; now.ink = n.ink; dirty = true; if (Recent.All.Contains(now)) { Recent.Save(); Plays.Seen(now); } }
+            now.no = n.no; shuffled = n.shuffled; if (n.album.Length > 0 && n.album != now.album) { now.album = n.album; now.list = null; sought = false; dirty = true; if (Recent.All.Contains(now)) Recent.Save(); }
+            if (Now < expected && n.playing != expect) { } else {
+                if (n.playing == expect) expected = -9999; if (n.playing != playing) dirty = true;
+                if (Now > settle || Math.Abs(n.at + (n.playing ? Now - n.stamp : 0) - Clock_) < 2000) { double at = n.at - n.stamp; if (!n.playing) { if (Math.Abs(scene.clock - n.at) > 1) dirty = true; zero = aim = at; scene.clock = n.at; } else { aim = at; if (double.IsNaN(zero) || Math.Abs(at - zero) > 350 || !playing) zero = at; } }
+                playing = scene.playing = n.playing;
+            }
+            if (n.length > 0 && Math.Abs(n.length - now.length) > .5) { bool new_ = Math.Abs(n.length - now.length) > 2; now.length = n.length; dirty = true; if (new_) asked = 0; }
         }
+        if (now != null && playing && heard >= 0 && (heard += since) > 30000) { heard = -1; if (Recent.All.Contains(now)) { Plays.Count(now); if (scene.Tab == 3) Fill(); } }
         if (now != null && asked == 0 && Now - now.heard > (now.length > 0 ? 300 : 4000)) { asked = Now; Lyrics.Find(now); }
         if (now != null && !sought && scene.look.list && Now - now.heard > 700) { sought = true; if (now.list == null) Albums.Find(now); }
         if (now != null && now.state == "failed" && Now - asked > 30000) { asked = Now; Lyrics.Find(now); }
         if (now != null && now.state != told) {
             if (now.state == "none") { now.Give(new List<Line> { new Line { at = -60000, text = now.title } }); }
-            if (now.state == "found" && !Recent.All.Contains(now)) { Recent.First(now); Recent.Save(); } Tell();
+            if (now.state == "found" && !Recent.All.Contains(now)) Belongs(); Tell();
         }
-        if (goes != null) Go();
+        if (asks > 0 && Now > asks && seen) { asks = -1; Peek(); } Take(); Going();
     }
+
+    // --- The lists beside that of the album: what comes next, what was played last, and what most.
+    static double asks = -1; static int filled; static readonly Queue<Action> done = new Queue<Action>(); static bool history = true;
+    // What other threads have found is put on the screen by the one that draws.
+    static void Later(Action a) { lock (done) done.Enqueue(a); }
+    static void Take() { while (true) { Action a; lock (done) { if (done.Count == 0) return; a = done.Dequeue(); } a(); dirty = true; } }
+    static bool ByNow { get { return now != null && now.app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0; } }
+    // Asks Spotify what comes after this song.
+    static void Peek() {
+        if (Spotify.State != Spotify.Is.Ready || !ByNow) { coming = null; if (scene.Tab == 1) Fill(); return; } string title = now.title; var song = now;
+        ThreadPool.QueueUserWorkItem(o => { try { var c = Spotify.Next(); Later(() => { if (now != song) return; song.id = c.id ?? song.id; coming = c; comingFor = title; if (scene.Tab == 1) Fill(); else if (c.rows.Count > 0) Paint(c.rows.Take(1).ToList(), () => coming != c); }); } catch (Trouble) { } catch (Exception e) { Log(e); } });
+    }
+    // Finds the covers of a list, and shows them as they come.
+    static void Paint(List<Row> rows, Func<bool> over) { ThreadPool.QueueUserWorkItem(o => { try { if (rows.Any(r => r.file == null && r.picture == null)) Spotify.Pictures(rows.Take(20).ToList()); } catch (Trouble) { } catch (Exception e) { Log(e); } Search.Covers(rows, over, () => { dirty = true; }); }); }
+    static void Fill() {
+        int mine = ++filled, tab = scene.Tab; dirty = true; if (tab == 0) { scene.Tabbed = new List<Row>(); return; }
+        if (tab == 1) {
+            var had = scene.TabbedBy == 1 ? scene.Tabbed : new List<Row>(); var c = coming; scene.TabbedBy = 1; var rows = c == null ? new List<Row>() : c.rows.Take(20).Select(r => had.FirstOrDefault(h => h.id == r.id) ?? r).ToList(); scene.Tabbed = rows;
+            scene.Sub = now != null && !ByNow ? "Only for songs from Spotify" : Spotify.State == Spotify.Is.Ready ? c != null && rows.Count == 0 ? "Nothing yet. Spotify picks something like it" : "From Spotify" : Spotify.State == Spotify.Is.Old ? "Needs a newer Spotify" : "When Spotify is open"; if (rows.Count > 0) Paint(rows, () => mine != filled); return;
+        }
+        bool top = tab == 3; var all = Plays.Rows(top); scene.TabbedBy = tab; scene.Tabbed = Keep(all); scene.Sub = all.Count == 0 ? "Songs you play will be here" : "On this PC"; Paint(scene.Tabbed, () => mine != filled);
+        // Spotify knows about the phone too, but does not tell everybody.
+        if (history && Spotify.State == Spotify.Is.Ready) ThreadPool.QueueUserWorkItem(o => {
+            try { var rows = Spotify.History(top ? "top" : "recent"); if (rows.Count > 0) Later(() => { if (mine != filled) return; scene.Tabbed = rows; scene.Sub = "From Spotify"; Paint(rows, () => mine != filled); }); } catch (Trouble) { history = false; } catch (Exception e) { Log(e); }
+        });
+    }
+    // The same song stays the same row, so that its cover is not read again and it moves to its new place.
+    static List<Row> Keep(List<Row> rows) { var had = scene.Tabbed; return rows.Select(r => had.FirstOrDefault(h => h.title == r.title && h.by == r.by && h.file == r.file) ?? r).ToList(); }
     // The time of the song for the next picture. What Windows says is a little off each time, and is followed slowly, so that nothing jumps.
     static void Follow(double at, double dt) {
         if (!playing || double.IsNaN(zero)) return; zero += (aim - zero) * (1 - Math.Exp(-dt / 900)); scene.clock = zero + at; if (now != null && now.length > 0) scene.clock = Math.Min(scene.clock, now.length * 1000);
@@ -156,7 +211,7 @@ public static class App {
     // For the card in Skylight.
     static void Tell() {
         told = now == null ? null : now.state; dirty = true;
-        Write("now.json", new Dictionary<string, object> { { "title", now == null ? "" : now.title }, { "by", now == null ? "" : now.by }, { "lyrics", told ?? "" } });
+        Write("now.json", new Dictionary<string, object> { { "title", now == null ? "" : now.title }, { "by", now == null ? "" : now.by }, { "lyrics", told ?? "" }, { "spotify", Spotify.State.ToString().ToLowerInvariant() } });
     }
     static Bitmap Small(Bitmap b, int most) {
         double k = Math.Min(1, most / (double)Math.Max(b.Width, b.Height)); var to = new Bitmap(Math.Max(1, (int)(b.Width * k)), Math.Max(1, (int)(b.Height * k)), PixelFormat.Format24bppRgb);
@@ -175,7 +230,7 @@ public static class App {
     static Dictionary<string, object> Read(string name) { try { return new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(home, name), Encoding.UTF8)) as Dictionary<string, object>; } catch (Exception) { return null; } }
     static T Of<T>(Dictionary<string, object> v, string name, T other) { object o; if (v == null || !v.TryGetValue(name, out o) || o == null) return other; try { return (T)Convert.ChangeType(o, typeof(T), CultureInfo.InvariantCulture); } catch (Exception) { return other; } }
     static void Keep() {
-        kept["style"] = scene.look.style; kept["styleSeen"] = styleSeen; kept["placeSeen"] = placeSeen; kept["screenSeen"] = screenSeen; kept["screen"] = screenWanted; kept["moved"] = scene.moved.ToDictionary(m => m.Key, m => (object)new[] { m.Value.X, m.Value.Y }); Write("state.json", kept);
+        kept["style"] = scene.look.style; kept["styleSeen"] = styleSeen; kept["placeSeen"] = placeSeen; kept["screenSeen"] = screenSeen; kept["screen"] = screenWanted; kept["tab"] = scene.Tab; kept["moved"] = scene.moved.ToDictionary(m => m.Key, m => (object)new[] { m.Value.X, m.Value.Y }); Write("state.json", kept);
     }
     static void Settings() {
         Dictionary<string, object> s; lock (gate) { s = settings; settings = null; } if (s == null) return; var look = scene.look;
@@ -209,7 +264,8 @@ public static class App {
         show = CreateWindowExW(0x80000 | 0x20 | 0x80 | 0x08000000 | 0x00200000, "SkylightLyrics", "Desktop lyrics", 0x80000000, screen.l, screen.t, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         touch = CreateWindowExW(0x80000 | 0x80 | 0x08000000, "SkylightLyrics", "Desktop lyrics input", 0x80000000, screen.l, screen.t, w, h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         if (show == IntPtr.Zero || touch == IntPtr.Zero) throw new Exception("Windows made no window"); SetLayeredWindowAttributes(touch, 0, 1, 2);
-        gpu = new Gpu(show, w, h); scene = new Scene(gpu); if (old != null) { scene.look = old.look; scene.moved = old.moved; scene.song = old.song; scene.playing = old.playing; scene.clock = old.clock; scene.volume = old.volume; scene.muted = old.muted; scene.time = old.time; scene.date = old.date; } scene.screens = screens; scene.Hide();
+        gpu = new Gpu(show, w, h); scene = new Scene(gpu); if (old != null) { scene.look = old.look; scene.moved = old.moved; scene.song = old.song; scene.playing = old.playing; scene.clock = old.clock; scene.volume = old.volume; scene.muted = old.muted; scene.time = old.time; scene.date = old.date; scene.Link = old.Link; scene.Tab = old.Tab; scene.Tabbed = old.Tabbed;
+            scene.TabbedBy = old.TabbedBy; scene.Sub = old.Sub; } scene.screens = screens; scene.Hide();
         var i = new Info { size = Marshal.SizeOf(typeof(Info)) }; GetMonitorInfoW(MonitorFromWindow(show, 2), ref i); var dc = CreateDCW(i.name, null, IntPtr.Zero, IntPtr.Zero); int beats = dc == IntPtr.Zero ? 60 : GetDeviceCaps(dc, 116);
         if (wire.chip != 0) D3DKMTCloseAdapter(ref wire.chip); var chip = new Chip { dc = dc }; wire = dc != IntPtr.Zero && D3DKMTOpenAdapterFromHdc(ref chip) >= 0 ? new Beat { chip = chip.chip, source = chip.source } : new Beat(); if (dc != IntPtr.Zero) DeleteDC(dc);
         // It is on all day, so a fast screen is only drawn on each time while something is used. Always a whole number of beats, or it would stutter.
@@ -251,11 +307,11 @@ public static class App {
                 case 0x20A: Pt q; GetCursorPos(out q); var over_ = scene.Under(q.x - screen.l, q.y - screen.t); if (over_ != null && over_.piece == "queue") { scene.Roll((short)((long)w >> 16) / -120.0 * 1.4); dirty = true; } return IntPtr.Zero;
                 case 0x202: Up((short)((long)l & 0xffff), (short)((long)l >> 16 & 0xffff)); return IntPtr.Zero;
                 case 0x215: down = piece = null; dirty = true; break;
-                case 0x20: SetCursor(scene.full && scene.quiet ? IntPtr.Zero : LoadCursorW(IntPtr.Zero, (IntPtr)(scene.hover != "" && scene.hover != "back" && scene.hover != "clock" && scene.hover != "queue" && scene.hover != "bar" ? 32649 : 32512))); return (IntPtr)1;
+                case 0x20: SetCursor(scene.full && scene.quiet ? IntPtr.Zero : LoadCursorW(IntPtr.Zero, (IntPtr)(scene.hover != "" && scene.hover != "back" && scene.hover != "clock" && scene.hover != "queue" && scene.hover != "bar" && scene.hover != "idle" ? 32649 : 32512))); return (IntPtr)1;
                 case 0x21: return (IntPtr)(scene.full ? 1 : 3);
                 case 0x312: Open(false); return IntPtr.Zero;
                 case 0x102: if (scene.Typing) { Typed((char)(int)w); return IntPtr.Zero; } break;
-                case 0x100: if (scene.Typing) { Press((int)w); return IntPtr.Zero; } Stir(); switch ((int)w) { case 0x1B: Open(false); break; case 0x20: Ask("play"); break; case 0x25: Ask("prev"); break; case 0x27: Ask("next"); break; } return IntPtr.Zero;
+                case 0x100: if (scene.Typing) { Press((int)w); return IntPtr.Zero; } Stir(); switch ((int)w) { case 0x1B: Open(false); break; case 0x20: Toggle(); break; case 0x25: Before(); break; case 0x27: Next(); break; case 0x26: Nudge(-200); break; case 0x28: Nudge(200); break; } return IntPtr.Zero;
                 case 0x06: if (((long)w & 0xffff) != 0) had = true; else if (had && scene.full) Open(false); else if (scene.Typing) { scene.Typing = false; if (scene.Query.Length == 0) Find(false); dirty = true; } break;
             }
             if (m == 0x7E || m == 0x1A && (long)w == 0x14) { if (m == 0x7E) lost = true; else wallRead = ""; slow = -9999; }
@@ -275,7 +331,7 @@ public static class App {
     static void Up(int x, int y) {
         string was = down; bool moved = dragged; down = piece = null; dragged = false; scene.knob = false; ReleaseCapture(); dirty = true;
         if (moved) { Keep(); return; } if (was == null) return; var hit = scene.Under(x, y);
-        if (was == "rail") { if (now != null && now.length > 0) { double to = scene.Along("rail", x) * now.length; Ask("seek " + to.ToString(CultureInfo.InvariantCulture)); zero = aim = to * 1000 - Now; scene.clock = to * 1000; } return; }
+        if (was == "rail") { if (now != null && now.length > 0) { double to = scene.Along("rail", x) * now.length; Ask("seek " + to.ToString(CultureInfo.InvariantCulture)); zero = aim = playing ? to * 1000 - Now : to * 1000; settle = Now + 700; scene.clock = to * 1000; } return; }
         if (hit != null && hit.id == was) Click(was);
     }
     // --- The search. The keyboard is only taken while something is typed, and then given back.
@@ -292,7 +348,7 @@ public static class App {
         if (!scene.Typing) return; scene.Typing = false; if (GetForegroundWindow() == touch && before != IntPtr.Zero) SetForegroundWindow(before);
     }
     static void Changed() {
-        bool some = scene.Query.Trim().Length > 0; scene.Picked = -1; scene.TypedAt = Now; scene.Note = null; if (!some) scene.Results = null; scene.Finding = !scene.Searching ? "" : some ? "Searching\u2026" : Recent.All.Count > 0 ? "Recently played" : ""; Search.For(scene.Query, Has(null)); dirty = true;
+        bool some = scene.Query.Trim().Length > 0; scene.Picked = -1; scene.TypedAt = Now; scene.Note = null; if (!some) scene.Results = null; scene.Finding = !scene.Searching ? "" : some ? "Searching\u2026" : Recent.All.Count > 0 ? "Recently played" : ""; Search.For(scene.Query); dirty = true;
     }
     static void Typed(char c) {
         string q = scene.Query, was = q;
@@ -307,8 +363,6 @@ public static class App {
     static void Hear() {
         var a = Search.Now; if (a == null || !scene.Searching || a.text != scene.Query.Trim() || a == answer && a.covers == covers) return; if (a != answer) { scene.Results = a.rows ?? new List<Row>(); scene.Finding = a.state; } answer = a; covers = a.covers; dirty = true;
     }
-    // Whether the music comes from Spotify. For a song that was searched for it is enough that Spotify runs.
-    static bool Has(string app) { if (app == null) app = now != null ? now.app : ""; if (app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) return true; var all = Process.GetProcessesByName("Spotify"); foreach (var p in all) p.Dispose(); return all.Length > 0; }
 
     public static void Click(string id) {
         dirty = true; string[] p = id.Split(':');
@@ -317,7 +371,9 @@ public static class App {
             case "back": Open(false); break;
             case "style": scene.look.style = (scene.look.style + 1) % 3; scene.browse = false; scene.Restyle(); Keep(); break;
             case "browse": case "card": if (!scene.full) scene.browse = !scene.browse; break;
-            case "prev": case "next": case "play": Ask(id); break;
+            case "prev": Before(); break; case "next": Next(); break; case "play": Toggle(); break;
+            case "connect": Connect(); break;
+            case "tab": int tab = int.Parse(p[1]); if (tab != scene.Tab) { scene.Tab = tab; if (tab == 1) asks = Now; Fill(); Keep(); } break;
             case "mute": scene.muted = !scene.muted; Loud.Mute(scene.muted); break;
             case "search": case "field": Find(true); break;
             case "unsearch": Find(false); break;
@@ -326,60 +382,79 @@ public static class App {
             case "screen": screenWanted = Screens[(Math.Max(0, Array.IndexOf(Screens, screenWanted)) + 1) % screens]; lost = true; Keep(); break;
         }
     }
-    // Windows cannot play a song by its name, only the next one and the one before. So within the album it is stepped to, and no window opens.
-    // Any other song is given to Spotify as a link. Its window is kept where it was.
-    class Way { public Row to; public string step, was, turn, album, passed; public double since, turned; public bool again, strayed; public IntPtr window, above, front; public bool small; public int next, tries; public Album list; public volatile bool done; }
-    static volatile Way goes; static string proved; static readonly HashSet<string> unlike = new HashSet<string>(); static double noted;
-    static bool Is(Row r) { return now != null && (r.song == now || Lyrics.Same(r.title, now.title, now.by) && (r.art == null || Lyrics.Sung(r.by, now.by))); }
-    static int Place(Album list, Row r) { return list.rows.FindIndex(x => x == r || Lyrics.Same(x.title, r.title, r.by) && (r.art == null || Lyrics.Sung(x.by, r.by))); }
+    // --- Playing a song that was clicked. In what Spotify plays now it is stepped to, so that this goes on after it. Any other is played by what Spotify calls it.
+    // This takes a while, as Spotify may have to be started first, so it is done on a thread of its own. A newer click ends an older one.
+    class Way { public Row to; public string title, by, album = "", was; public int back; public bool late, small; public volatile string say, failed; public volatile bool over, dropped; public IntPtr window, above, front; }
+    static Way goes; static double noted; const int Near = 8;
+    static bool Is(Row r) { return now != null && (r.song == now || r.id != null && r.id == now.id || Lyrics.Same(r.title, now.title, now.by) && (r.art == null || Lyrics.Sung(r.by, now.by))); }
     static void Again(Row r) {
-        if (Is(r)) { Ask("play"); if (r.art != null) Find(false); return; } scene.Note = null; var way = new Way { to = r, since = Now, list = now == null ? null : now.list, album = now == null ? "" : now.album }; goes = way; scene.Going = r; if (Steps(way)) return;
-        string app = r.song != null ? r.song.app : now != null ? now.app : ""; if (r.art != null ? Has(app) : app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) { Link(way); return; }
-        End(true); Start("https://music.youtube.com/search?q=" + Uri.EscapeDataString(r.title + " " + r.by));
+        if (Is(r)) { Toggle(); if (scene.Searching) Find(false); return; } scene.Note = null; if (goes != null) goes.dropped = true; goes = null; scene.Going = null; scene.Doing = null;
+        string app = r.song != null ? r.song.app : r.art != null && r.art.app.Length > 0 ? r.art.app : now != null ? now.app : ""; bool searched = r.art != null && r.art.app.Length == 0, there = Spotify.State != Spotify.Is.Missing;
+        if (!there || r.id == null && !(app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) && !(searched && (now == null || Spotify.State != Spotify.Is.Closed))) { if (scene.Searching) Find(false); Start("https://music.youtube.com/search?q=" + Uri.EscapeDataString(r.title + " " + r.by)); return; }
+        var w = new Way { to = r, title = r.title, by = r.by, was = now == null ? null : now.title, late = Clock_ > 2800 };
+        // An earlier song of the album is not among what comes next.
+        if (now != null && now.list != null && now.list.real && !shuffled && r.art == null) { int at = Scene.At(now.list, now), to = now.list.rows.IndexOf(r); if (to >= 0 && at > to && at - to <= Near) { w.back = at - to; w.album = now.album; } }
+        goes = w; scene.Going = r; new Thread(() => { try { Carry(w); } catch (Trouble e) { w.failed = e.Message; } catch (Exception e) { Log(e); w.failed = "That did not work. Try it again"; } w.over = true; }) { IsBackground = true }.Start();
     }
     static bool Start(string what) { try { using (Process.Start(what)) { } return true; } catch (Exception e) { Log(e); return false; } }
-    static void Step(Way w, string step) { w.step = step; w.since = Now; w.again = false; }
-    static void End(bool well) {
-        var w = goes; goes = null; w.done = true; scene.Going = null; dirty = true; if (well) { if (w.to.art != null || scene.Searching) Find(false); return; }
-        if (w.strayed) Ask(w.turn == "next" ? "prev" : "next"); scene.Note = "Spotify could not switch to that one"; noted = Now;
-    }
-    // The first step shows whether the songs play in the order of the album. After that all are taken at once.
-    static bool Steps(Way w) {
-        if (now == null || w.list == null || !w.list.real || shuffled || unlike.Contains(w.album) || ++w.tries > 5) return false; int at = Scene.At(w.list, now), to = Place(w.list, w.to); if (at < 0 || to < 0 || at == to) return false;
-        int many = proved == w.album ? Math.Abs(to - at) : 1; Step(w, "steps"); w.was = now.title; w.turned = 0; w.turn = to > at ? "next" : "prev"; w.next = at + (to > at ? many : -many);
-        // The first step back only goes to the start of the song, unless it has just begun.
-        Ask(w.turn + " " + (to < at && scene.clock > 2800 ? many + 1 : many)); return true;
-    }
-    static void Link(Way w) {
-        Step(w, "ask"); if (w.to.id != null) return; string album = w.to.song != null ? w.to.song.album : w.list != null && w.list.real ? w.album : "";
-        ThreadPool.QueueUserWorkItem(o => { try { Albums.Name(new List<Row> { w.to }, album, (to, what) => Lyrics.Ask(to, what)); } catch (Exception) { } w.again = true; });
-    }
-    static void Go() {
-        var w = goes; double since = Now - w.since; dirty = true; if (now == null && w.step != "ask") { if (since > 6000) End(false); return; }
-        if (now != null && now.list == null && w.list != null && now.album == w.album) { now.list = w.list; sought = true; }
-        if (w.step != "ask" && Is(w.to)) {
-            if (w.step == "steps") { proved = w.album; Step(w, "there"); since = 0; } if (playing || since > 4000) End(true); else if (since > 700 && !w.again) { w.again = true; Ask("resume"); } return;
+    // Whether Spotify comes to play what is wanted, within some time.
+    static bool Until(Way w, Func<Spotify.Playing, bool> wanted, double most) { double from = Now; while (!w.dropped && !Over) { if (wanted(Spotify.Now())) return true; if (Now - from > most) return false; Thread.Sleep(120); } return true; }
+    static void Carry(Way w) {
+        bool fresh = Spotify.State != Spotify.Is.Ready && Spotify.State != Spotify.Is.Old;
+        if (fresh) {
+            w.say = "Opening Spotify\u2026"; Look(w); if (Spotify.State != Spotify.Is.LoggedOut && Spotify.State != Spotify.Is.Opening) Spotify.Open(false); Hold(w, 20000); double from = Now;
+            while (Spotify.State != Spotify.Is.Ready && Spotify.State != Spotify.Is.Old) {
+                if (w.dropped || Over) return; if (Spotify.State == Spotify.Is.LoggedOut) throw new Trouble("Log in to Spotify first"); if (Now - from > Spotify.Patience) throw new Trouble("Spotify takes too long to open. Try again"); Thread.Sleep(100);
+            }
+            w.say = null;
         }
-        if (w.step == "ask") { if (w.to.id != null) { Look(w); if (Start("spotify:track:" + w.to.id)) { Step(w, "opened"); Hold(w); } else End(false); } else if (w.again || since > 7000) End(false); return; }
-        if (w.step != "steps") { if (since > 5000) End(false); return; }
-        if (now.title == w.was) { if (since < 1500) return; if (!w.again) { w.again = true; w.since = Now; Ask(w.turn + " 1"); } else Link(w); return; }
-        // Several steps pass by other songs, so it waits until they are over.
-        int at = now.album == w.album ? Scene.At(w.list, now) : -1; if (at == w.next) { proved = w.album; if (!Steps(w)) Link(w); return; }
-        if (w.turned == 0 || w.turn + now.title != w.passed) { w.passed = w.turn + now.title; w.turned = Now; } if (Now - w.turned < 900) return;
-        if (at >= 0 && proved == w.album) { if (!Steps(w)) Link(w); return; } unlike.Add(w.album); if (proved == w.album) proved = null; w.strayed = true; Link(w);
+        if (Spotify.State == Spotify.Is.Old) { Linked(w); return; }
+        var c = Spotify.Next(); string id = w.to.id; var near = c.rows.FirstOrDefault(r => r.no <= Near && (id != null ? r.id == id : Lyrics.Same(r.title, w.title, w.by) && Lyrics.Sung(r.by, w.by)));
+        if (w.dropped) return; if (near != null) { Ask("next " + near.no); if (Until(w, p => p.id == near.id, 1500 + near.no * 200)) { On(w); return; } }
+        else if (w.back > 0 && c.id != null && Lyrics.Bare(Spotify.Now().from) == Lyrics.Bare(w.album)) { Ask("prev " + (w.late ? w.back + 1 : w.back)); if (Until(w, p => p.said.StartsWith(w.title, StringComparison.OrdinalIgnoreCase), 1500 + w.back * 200)) { On(w); return; } }
+        if (id == null) id = Spotify.Match(w.title, w.by); if (id == null) throw new Trouble("Spotify does not have this one"); if (w.dropped) return;
+        // It says yes to songs it cannot play too, so what plays then is what counts. Some songs have a newer name there, so any other than before will do. Right after the start it may not listen yet.
+        for (int left = fresh ? 4 : 1; left > 0; left--) { Spotify.Play(id); w.to.id = id; hurry = Now + 4000; if (Until(w, p => p.id != null && (p.id == id || (c.id == null ? p.on : p.id != c.id)), 2500)) return; } w.to.id = null; throw new Trouble("Spotify cannot play this one here");
+    }
+    // Stepping to a song leaves it paused if the one before was.
+    static void On(Way w) { if (!w.dropped && !Spotify.Now().on) Ask("resume"); }
+    // For a Spotify without the tool: a link, for which it comes to the front. Some versions only show the song then.
+    static void Linked(Way w) {
+        if (w.to.id == null) Albums.Name(new List<Row> { w.to }, w.album, (to, what) => Lyrics.Ask(to, what)); if (w.dropped) return; if (w.to.id == null) throw new Trouble("Not found. A newer Spotify finds more");
+        Look(w); if (!Start("spotify:track:" + w.to.id)) throw new Trouble("Spotify could not be opened"); Hold(w, 3500); double from = Now; hurry = Now + 6000; while (!w.dropped && Now - from < 6000) { var s = now; if (s != null && s.title != w.was) return; Thread.Sleep(100); } if (!w.dropped) throw new Trouble("Spotify only opened it. Update it to play from here");
+    }
+    static void Going() {
+        var w = goes; if (w == null) return; if (scene.Doing != w.say) { scene.Doing = w.say; dirty = true; } if (!w.over) return; goes = null; scene.Going = null; scene.Doing = null; dirty = true;
+        if (w.failed != null) Say(w.failed); else { look.Set(); asks = Now + 700; if (scene.Searching) Find(false); }
+    }
+    // The words of this song come sooner or later from now on, as the times in the lyrics can be off.
+    static void Nudge(int by) {
+        if (now == null || now.lines.Length == 0) { Say("This song has no timed words"); return; }
+        now.Shift(Math.Max(-9000, Math.Min(9000, now.shift + by))); Plays.Shifted(now);
+        Say(now.shift == 0 ? "Words as in the lyrics" : "Words " + (Math.Abs(now.shift) / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s " + (now.shift < 0 ? "sooner" : "later"));
+    }
+    static void Say(string what) { scene.Note = what; noted = Now; dirty = true; }
+    // The button that is there while nothing plays.
+    static void Connect() {
+        dirty = true; var state = Spotify.State; if (state == Spotify.Is.Closed || state == Spotify.Is.LoggedOut) { try { Spotify.Open(true); } catch (Exception e) { Log(e); Say("Spotify could not be opened"); } return; } if (state != Spotify.Is.Ready) return;
+        ThreadPool.QueueUserWorkItem(o => {
+            try { Spotify.Play(null); hurry = Now + 3000; double from = Now; while (Now - from < 2000) { if (Spotify.Now().on) return; Thread.Sleep(150); } } catch (Trouble) { } catch (Exception e) { Log(e); }
+            // After a fresh start there is nothing to go on with, so it is the last song.
+            Later(() => { var last = Plays.Rows(false).FirstOrDefault(r => r.art.app.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0); if (last != null && now == null) Again(last); else if (now == null) Say("Pick a song to start"); });
+        });
     }
     // Spotify comes to the front with it. It goes back to where it was, so that the desktop stays in sight.
-    static IntPtr Spotify() { var h = IntPtr.Zero; foreach (var p in Process.GetProcessesByName("Spotify")) { if (h == IntPtr.Zero) h = p.MainWindowHandle; p.Dispose(); } return h; }
-    static void Look(Way w) { w.window = Spotify(); w.small = w.window == IntPtr.Zero || IsIconic(w.window); w.front = GetForegroundWindow(); w.above = w.window == IntPtr.Zero ? IntPtr.Zero : GetWindow(w.window, 3); }
+    static IntPtr Its() { var h = IntPtr.Zero; foreach (var p in Process.GetProcessesByName("Spotify")) { if (h == IntPtr.Zero) h = p.MainWindowHandle; p.Dispose(); } return h; }
+    static void Look(Way w) { w.window = Its(); w.small = w.window == IntPtr.Zero || IsIconic(w.window); w.front = GetForegroundWindow(); w.above = w.window == IntPtr.Zero ? IntPtr.Zero : GetWindow(w.window, 3); }
     static void Back(Way w) {
-        var h = Spotify(); if (h == IntPtr.Zero || h == w.front) return;
+        var h = Its(); if (h == IntPtr.Zero || h == w.front) return;
         if (w.small) ShowWindowAsync(h, 7); else if (w.above != IntPtr.Zero) SetWindowPos(h, w.above, 0, 0, 0, 0, 0x4013); if (w.front != IntPtr.Zero && w.front != h) SetForegroundWindow(w.front);
     }
 
     // Spotify shows itself a moment after it has the link, and is put back as soon as it does. Only for a short while, as the user may want to see it.
-    static void Hold(Way w) {
+    static void Hold(Way w, double most) {
         var t = new Thread(() => {
-            try { double from = Now; int times = 0; while (Now - from < 3500 && times < 3 && !Over) { var h = Spotify(); if (h != IntPtr.Zero && h != w.front && (GetForegroundWindow() == h || w.small && IsWindowVisible(h) && !IsIconic(h))) { Back(w); times++; Thread.Sleep(120); } Thread.Sleep(15); } } catch (Exception e) { Log(e); }
+            try { double from = Now; int times = 0; while (Now - from < most && times < 3 && !Over && !w.dropped) { var h = Its(); if (h != IntPtr.Zero && h != w.front && (GetForegroundWindow() == h || w.small && IsWindowVisible(h) && !IsIconic(h))) { Back(w); times++; Thread.Sleep(120); } Thread.Sleep(15); } } catch (Exception e) { Log(e); }
         }); t.IsBackground = true; t.Start();
     }
 
@@ -448,11 +523,11 @@ public static class App {
     }
     static void Tend() {
         if (Now - tended > 400) {
-            tended = Now; if (scene.Note != null && Now - noted > 5000) { scene.Note = null; dirty = true; } var t = DateTime.Now; var c = CultureInfo.CurrentCulture;
+            tended = Now; if (scene.Note != null && Now - noted > 7000) { scene.Note = null; dirty = true; } var t = DateTime.Now; var c = CultureInfo.CurrentCulture;
             var time = t.ToString(c.DateTimeFormat.ShortTimePattern.Contains("H") ? "H:mm" : "h:mm", CultureInfo.InvariantCulture); if (time != scene.time) { scene.time = time; scene.date = t.ToString("dddd, ", c) + t.ToString(c.DateTimeFormat.MonthDayPattern, c); dirty = true; }
             Loud.Look = seen; if (seen && !scene.knob && Loud.Read(scene)) dirty = true; if (Now - slow > 2000) { slow = Now; if (seen) Wall(); }
         }
-        if (!lookFresh) return; lookFresh = false; Settings(); string what; lock (gate) { what = order; order = null; } if (what == "reset") { scene.moved.Clear(); Keep(); dirty = true; } else if (what == "open") Open(true);
+        if (!lookFresh) return; lookFresh = false; Settings(); string what; lock (gate) { what = order; order = null; } if (what == "reset") { scene.moved.Clear(); Keep(); dirty = true; } else if (what == "open") Open(true); else if (what == "spotify") Connect(); else if (what == "sooner") Nudge(-200); else if (what == "later") Nudge(200);
         var pane = glass(island); if (!pane.Same(gpu.Pane)) { gpu.Pane = pane; dirty = true; }
         if (lookCalm != Ani.Calm) { Ani.Calm = lookCalm; dirty = true; } if (full_) return;
         bool was = seen, hide = !lookSkylight; seen = lookSeen && !hide; if (seen && !was) dirty = true; if (hide != Hidden) { Hidden = hide; ShowWindow(show, hide ? 0 : 4); ShowWindow(touch, hide ? 0 : 4); }
@@ -475,9 +550,10 @@ public static class App {
 
     public static void Run(string folder, bool alone) {
         home = folder; free = alone; Directory.CreateDirectory(home); SetThreadDpiAwarenessContext((IntPtr)(-4)); proc = Heard; var c = new Class { proc = proc, name = "SkylightLyrics" }; RegisterClassW(ref c);
-        Recent.Load(home); Watch(); if (Over) return; kept = Read("state.json") ?? kept; screenWanted = Of(kept, "screen", Of(settings, "screen", "main")); screenSeen = Of<string>(kept, "screenSeen", null); styleSeen = Of<string>(kept, "styleSeen", null); placeSeen = Of<string>(kept, "placeSeen", null); Build(); scene.look.style = Math.Max(0, Math.Min(2, Of(kept, "style", 0)));
+        Recent.Load(home); Plays.Load(home); Watch(); if (Over) return; kept = Read("state.json") ?? kept; screenWanted = Of(kept, "screen", Of(settings, "screen", "main")); screenSeen = Of<string>(kept, "screenSeen", null); styleSeen = Of<string>(kept, "styleSeen", null); placeSeen = Of<string>(kept, "placeSeen", null); Build();
+            scene.look.style = Math.Max(0, Math.Min(2, Of(kept, "style", 0))); scene.Tab = Math.Max(0, Math.Min(3, Of(kept, "tab", 0))); Fill();
         object where; if (kept.TryGetValue("moved", out where) && where is Dictionary<string, object>) foreach (var m in (Dictionary<string, object>)where) try { var p = (object[])m.Value; scene.moved[m.Key] = new PointF(Convert.ToSingle(p[0]), Convert.ToSingle(p[1])); } catch (Exception) { }
-        Tell(); int trouble = 0; timeBeginPeriod(1); Loud.Start(); System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; new Thread(Eyes) { IsBackground = true }.Start();
+        Tell(); int trouble = 0; timeBeginPeriod(1); Loud.Start(); Spotify.Watch(() => Over, () => seen || full_); System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; new Thread(Eyes) { IsBackground = true }.Start();
         while (!Over) {
             Msg m; while (PeekMessageW(out m, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref m); DispatchMessageW(ref m); }
             try {
